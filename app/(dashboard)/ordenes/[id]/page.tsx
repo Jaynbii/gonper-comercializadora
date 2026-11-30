@@ -508,7 +508,7 @@ export default async function OrdenDetallePage({
             </p>
             <p className="mt-1 text-[12px] text-gonper-muted">
               {orden.estado === 'BORRADOR' && orden.pdf_path
-                ? 'Lee el archivo para capturar sus artículos.'
+                ? 'Estamos leyendo el archivo para capturar sus artículos.'
                 : 'Esta requisición no tiene artículos.'}
             </p>
             {orden.estado === 'BORRADOR' && orden.pdf_path ? (

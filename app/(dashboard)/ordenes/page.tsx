@@ -80,8 +80,8 @@ export default async function OrdenesPage({
             {nuevaOrden.folio}
           </p>
           <p className="mt-1.5 text-[13px] leading-relaxed text-gonper-muted">
-            La requisición ya quedó guardada. Ahora lee el archivo para ver
-            sus artículos y revisar las cantidades.
+            La requisición ya quedó guardada. Estamos leyendo el archivo
+            para sacar sus artículos y revisar las cantidades.
           </p>
           <div className="mt-4">
             <ProcesarPdfButton
