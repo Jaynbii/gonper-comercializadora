@@ -621,19 +621,24 @@ export default function ProveedoresClient({
         )}
       </section>
 
-      <div className="relative mt-5 max-w-sm">
-        <Search
-          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gonper-muted"
-          strokeWidth={1.75}
-        />
-        <input
-          type="search"
-          placeholder="Buscar proveedor"
-          className="field pl-9"
-          value={busqueda}
-          onChange={(e) => setBusqueda(e.target.value)}
-          aria-label="Buscar proveedor"
-        />
+      {/* Buscador fijo, igual que Requisiciones y Compras (Alex,
+          2026-11-30): queda pegado arriba al bajar, para buscar sin
+          volver hasta arriba. */}
+      <div className="sticky top-[-1.5rem] z-20 -mx-5 bg-gonper-bg px-5 pb-3 pt-4 md:-mx-8 md:top-[-2rem] md:px-8">
+        <div className="relative max-w-sm">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gonper-muted"
+            strokeWidth={1.75}
+          />
+          <input
+            type="search"
+            placeholder="Buscar proveedor"
+            className="field pl-9"
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            aria-label="Buscar proveedor"
+          />
+        </div>
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-3 md:hidden">
