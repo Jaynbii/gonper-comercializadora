@@ -5,7 +5,7 @@ import { useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 const CLASES_BASE =
-  'fab fab-pulso animate-fab fixed right-5 z-50 flex h-14 w-auto min-w-14 max-w-14 items-center justify-center rounded-full border-2 border-gonper-success bg-gonper-primary text-gonper-on-primary shadow-[0_12px_28px_-8px_rgba(123,182,1,0.5)] transition-[background-color,transform,max-width] duration-300 ease-out hover:bg-gonper-primary-hover active:max-w-56'
+  'fab fab-pulso animate-fab fixed right-5 z-50 flex h-14 w-auto min-w-14 max-w-14 items-center justify-center rounded-full border-2 border-gonper-success bg-gonper-primary text-gonper-on-primary shadow-[0_12px_28px_-8px_rgba(14,116,144,0.5)] transition-[background-color,transform,max-width] duration-300 ease-out hover:bg-gonper-primary-hover active:max-w-56'
 
 export default function Fab({
   label,
