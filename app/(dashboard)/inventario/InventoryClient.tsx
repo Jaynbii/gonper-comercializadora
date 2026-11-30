@@ -191,23 +191,27 @@ export default function InventoryClient({
         </button>
       </header>
 
-      <div className="relative mt-5 max-w-sm">
-        <Search
-          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gonper-muted"
-          strokeWidth={1.75}
-        />
-        <input
-          type="search"
-          placeholder="Buscar por nombre o SKU"
-          className="field pl-9"
-          value={busqueda}
-          onChange={(e) => setBusqueda(e.target.value)}
-          aria-label="Buscar producto"
-        />
-      </div>
+      {/* Barra de búsqueda y filtros fija, igual que Requisiciones y
+          Compras (Alex, 2026-11-30): queda pegada arriba al bajar, para
+          buscar o cambiar de filtro sin volver hasta arriba. */}
+      <div className="sticky top-[-1.5rem] z-20 -mx-5 bg-gonper-bg px-5 pb-3 pt-4 md:-mx-8 md:top-[-2rem] md:px-8">
+        <div className="relative max-w-sm">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gonper-muted"
+            strokeWidth={1.75}
+          />
+          <input
+            type="search"
+            placeholder="Buscar por nombre o SKU"
+            className="field pl-9"
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            aria-label="Buscar producto"
+          />
+        </div>
 
-      {/* Filtros por stock y por categoría (se combinan con la búsqueda) */}
-      <div className="mt-4 space-y-2">
+        {/* Filtros por stock y por categoría (se combinan con la búsqueda) */}
+        <div className="mt-3 space-y-2">
         <div
           className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           role="group"
@@ -269,6 +273,7 @@ export default function InventoryClient({
             )
           })}
         </div>
+      </div>
       </div>
 
       {/* Vista móvil */}

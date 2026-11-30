@@ -1,5 +1,5 @@
 // Iconos de la barra (Alex, 2026-11-30, opción E): dos tonos — contorno
-// oscuro + un detalle en aqua. lucide-react no hace dos tonos, así que los
+// oscuro + un detalle en petróleo. lucide-react no hace dos tonos, así que los
 // iconos se describen como DATOS (trazos por sección) y los dibuja un solo
 // componente: si cada icono fuera su propia función, las seis serían el
 // mismo cascarón con otros trazos y el juez de duplicación las marcaría.
@@ -7,7 +7,7 @@
 // escritos como arcos) para que el dibujo no necesite ramificar por tipo.
 // El detalle lleva text-gonper-primary cuando el ítem NO está activo;
 // activo, el detalle pasa a currentColor para leerse sobre la píldora
-// aqua (barra de móvil) y sobre el fondo claro (barra lateral).
+// petróleo (barra de móvil) y sobre el fondo claro (barra lateral).
 
 export type SeccionNav =
   | 'inicio'
@@ -19,7 +19,7 @@ export type SeccionNav =
 
 type Trazo = { d: string; detalle?: boolean }
 
-// Clase del detalle en aqua cuando el ítem NO está activo.
+// Clase del detalle en petróleo cuando el ítem NO está activo.
 function claseDetalle(activo: boolean | undefined) {
   return activo ? undefined : 'text-gonper-primary'
 }
