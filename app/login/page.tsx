@@ -1,3 +1,4 @@
+import Image from 'next/image'
 import { ArrowRight } from 'lucide-react'
 import { login } from './actions'
 
@@ -22,13 +23,14 @@ export default async function LoginPage({
 
       <div className="relative w-full max-w-100">
         <div className="flex flex-col items-center text-center">
-          <span className="grid h-12 w-12 place-items-center rounded-[10px] bg-gonper-primary font-serif text-[26px] leading-none text-gonper-on-primary">
-            G
-          </span>
-          <h1 className="mt-4 font-serif text-[42px] leading-none tracking-[-0.02em]">
-            Gonper
-          </h1>
-          <p className="eyebrow mt-2">Comercializadora</p>
+          <Image
+            src="/logo-gonper.png"
+            alt="Gonper Comercializadora"
+            width={218}
+            height={80}
+            className="h-20 w-auto"
+            priority
+          />
         </div>
 
         <div className="card mt-8 p-6 sm:p-7">

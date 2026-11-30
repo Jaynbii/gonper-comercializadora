@@ -2,26 +2,26 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import {
-  Building2,
-  Factory,
-  FileText,
-  LayoutDashboard,
-  Package,
-  ShoppingCart,
-} from 'lucide-react'
+import { IconoNav, type SeccionNav } from './ui/IconosNav'
 
-const MENU = [
-  { name: 'Inicio', path: '/', icon: LayoutDashboard },
-  { name: 'Inventario', path: '/inventario', icon: Package },
+const MENU: {
+  name: string
+  corto?: string
+  path: string
+  seccion: SeccionNav
+}[] = [
+  { name: 'Inicio', path: '/', seccion: 'inicio' },
+  { name: 'Inventario', path: '/inventario', seccion: 'inventario' },
   // En la barra inferior de móvil cada celda mide ~60px a 360px de
   // ancho: "Requisiciones" (13 letras, sin corte) se salía de su celda
   // y se montaba sobre la siguiente. En móvil se usa el nombre corto.
-  { name: 'Requisiciones', corto: 'Requis.', path: '/ordenes', icon: FileText },
-  { name: 'Compras', path: '/compras', icon: ShoppingCart },
-  { name: 'Proveedores', path: '/proveedores', icon: Factory },
-  { name: 'Clientes', path: '/clientes', icon: Building2 },
+  { name: 'Requisiciones', corto: 'Requis.', path: '/ordenes', seccion: 'requisiciones' },
+  { name: 'Compras', path: '/compras', seccion: 'compras' },
+  { name: 'Proveedores', path: '/proveedores', seccion: 'proveedores' },
+  { name: 'Clientes', path: '/clientes', seccion: 'clientes' },
 ]
+
+import Image from 'next/image'
 
 export default function Sidebar() {
   const pathname = usePathname()
@@ -33,15 +33,18 @@ export default function Sidebar() {
     <>
       <aside className="hidden w-59 shrink-0 flex-col border-r border-gonper-border bg-gonper-surface md:flex">
         <div className="flex h-16 shrink-0 items-center gap-2 border-b border-gonper-border px-5">
-          <span className="font-serif text-[24px] leading-none tracking-[-0.01em]">
-            Gonper
-          </span>
+          <Image
+            src="/logo-gonper.png"
+            alt="Gonper Comercializadora"
+            width={120}
+            height={44}
+            className="h-11 w-auto"
+          />
         </div>
 
         <nav className="flex-1 overflow-y-auto p-2">
           {MENU.map((item) => {
             const activo = esActivo(item.path)
-            const Icono = item.icon
 
             return (
               <Link
@@ -61,11 +64,13 @@ export default function Sidebar() {
                     className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-full bg-gonper-primary"
                   />
                 )}
-                <Icono
+                <IconoNav
+                  seccion={item.seccion}
                   className={`h-4.25 w-4.25 ${
                     activo ? 'text-gonper-text' : 'text-gonper-muted'
                   }`}
                   strokeWidth={activo ? 2 : 1.75}
+                  activo={activo}
                 />
                 {item.name}
               </Link>
@@ -86,7 +91,6 @@ export default function Sidebar() {
         <div className="grid h-16.5 grid-cols-6">
           {MENU.map((item) => {
             const activo = esActivo(item.path)
-            const Icono = item.icon
 
             return (
               <Link
@@ -104,9 +108,11 @@ export default function Sidebar() {
                     activo ? 'bg-gonper-primary text-gonper-on-primary' : ''
                   }`}
                 >
-                  <Icono
+                  <IconoNav
+                    seccion={item.seccion}
                     className="h-4.25 w-4.25"
                     strokeWidth={activo ? 2.1 : 1.75}
+                    activo={activo}
                   />
                 </span>
                 <span
