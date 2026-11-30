@@ -55,3 +55,19 @@ test('paleta: naranja de urgente y rojo de error no se tocan', () => {
   assert.equal(token('warning'), '#c2410c')
   assert.equal(token('danger'), '#a33b2b')
 })
+
+test('paleta: la sombra del botón flotante es aqua, no queda lima', () => {
+  // La sombra del FAB era un rgba fijo con el lima viejo (#7BB601 =
+  // rgb 123,182,1) y no pasaba por los tokens: el cambio de paleta no
+  // la tocó. Si vuelve a aparecer el lima aquí, el botón se ve verde
+  // en producción aunque todo lo demás sea aqua.
+  const fab = readFileSync(
+    new URL('../components/ui/Fab.tsx', import.meta.url),
+    'utf8',
+  )
+  assert.ok(!fab.includes('rgba(123,182,1'), 'la sombra del FAB sigue lima')
+  assert.ok(
+    fab.includes('rgba(52,220,199'),
+    'la sombra del FAB debe ser aqua #34DCC7',
+  )
+})
