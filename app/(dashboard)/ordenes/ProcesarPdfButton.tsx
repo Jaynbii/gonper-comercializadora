@@ -24,6 +24,7 @@ import { extraerTextoDelPDF } from './procesarPdf'
 import * as pdfjsLib from 'pdfjs-dist'
 import Tesseract from 'tesseract.js'
 import { parseRequisicion } from '@/utils/requisicion'
+import { debeLeerAutomaticamente } from '@/utils/lecturaAutomatica'
 import {
   vincularItems,
   buscarCandidatos,
@@ -57,6 +58,11 @@ type ItemDetectado = {
 // El nombre del archivo es único, así que la lectura se puede reutilizar
 // mientras el usuario esté en la misma sesión del navegador.
 const cacheTexto = new Map<string, string>()
+
+// Archivos ya leídos en esta sesión (manual o automático): la lectura
+// automática solo arranca si el archivo aún no se leyó, para no releer
+// al volver a la pantalla. Mismo alcance que cacheTexto.
+const archivosLeidosEnSesion = new Set<string>()
 
 // Tesseract pierde filas en fotos pequeñas (por ejemplo, una imagen de
 // WhatsApp de 1080 px). Se escala a ~2200 px y se realza el contraste.
@@ -381,6 +387,7 @@ export default function ProcesarPdfButton({
   }
 
   const handleProcesar = async () => {
+    archivosLeidosEnSesion.add(pdfPath)
     setIsLoading(true)
     setStatusMsg('Iniciando lectura...')
     setErrorProceso('')
@@ -492,6 +499,48 @@ export default function ProcesarPdfButton({
       setStatusMsg('')
     }
   }
+
+  // Ref espejo del lector para el arranque automático: el efecto de
+  // abajo tiene dependencias estables ([grande, pdfPath]) y no puede
+  // llevar handleProcesar (cambia en cada render); el ref siempre
+  // apunta a la última versión. Se sincroniza en su propio efecto,
+  // sin setState. Va después de handleProcesar porque lo referencia.
+  const procesarRef = useRef(handleProcesar)
+  useEffect(() => {
+    procesarRef.current = handleProcesar
+  })
+
+  // Lectura automática (Alex, 2026-11-29): su jefe no entendía el paso
+  // manual "Leer archivo". Al aparecer la tarjeta de "siguiente paso"
+  // (variante grande: recién subida o detalle sin artículos), la
+  // lectura arranca sola, una vez por archivo y por sesión. La variante
+  // compacta de la lista nunca arranca sola. El botón queda como
+  // reintento manual si la lectura falla.
+  // El arranque va en requestAnimationFrame: el lint del repo
+  // (react-hooks/set-state-in-effect) prohíbe el setState directo en
+  // el cuerpo del efecto, mismo patrón que el Modal. Si el componente
+  // se desmonta antes de arrancar, el archivo se desmarca para que un
+  // nuevo montaje lo reintente.
+  useEffect(() => {
+    if (
+      !debeLeerAutomaticamente({
+        grande,
+        pdfPath,
+        yaLeidos: archivosLeidosEnSesion,
+      })
+    )
+      return
+    archivosLeidosEnSesion.add(pdfPath)
+    let iniciado = false
+    const frame = requestAnimationFrame(() => {
+      iniciado = true
+      void procesarRef.current()
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      if (!iniciado) archivosLeidosEnSesion.delete(pdfPath)
+    }
+  }, [grande, pdfPath])
 
   const actualizarItem = (key: string, cambios: Partial<ItemDetectado>) => {
     setItemsDetectados((prev) =>
