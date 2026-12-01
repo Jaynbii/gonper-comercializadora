@@ -2,6 +2,7 @@
 import type { Metadata } from "next";
 import { Instrument_Sans, Instrument_Serif, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+import RegistrarSW from "@/components/ui/RegistrarSW";
 
 const sans = Instrument_Sans({
   subsets: ["latin"],
@@ -37,7 +38,10 @@ export default function RootLayout({
       lang="es"
       className={`${sans.variable} ${serif.variable} ${mono.variable}`}
     >
-      <body>{children}</body>
+      <body>
+        <RegistrarSW />
+        {children}
+      </body>
     </html>
   );
 }
