@@ -51,6 +51,10 @@ export type FaltantePorOrdenItem = {
   pendiente: number
   enStock: number
   faltante: number
+  // Lo que ya viene en camino para este artículo (órdenes de compra
+  // PENDIENTE vinculadas): se resta del faltante para no volver a
+  // comprar lo que ya se pidió (doble inventario, Alex 2026-12-01).
+  enCamino: number
   proveedorSugerido: PrecioProveedor | null
   costoEstimado: number | null
 }
@@ -65,6 +69,11 @@ export type FaltantePorOrden = {
   faltantes: FaltantePorOrdenItem[]
   costoEstimadoTotal: number
   tieneSinPrecio: boolean
+  // Lo que esta requisición ya tiene en camino (órdenes de compra
+  // PENDIENTE vinculadas, solicitada − recibida). No es surtible
+  // todavía: solo explica por qué el faltante es menor de lo que
+  // sería sin esas compras.
+  enCaminoTotal: number
   // Demanda pendiente por producto (incluye artículos ya cubiertos),
   // para recalcular el consolidado de las órdenes seleccionadas
   // descontando el stock una sola vez.
@@ -88,6 +97,184 @@ export function proveedorSugerido(
   )
 }
 
+// Número seguro para cantidades que llegan como texto o null desde
+// Supabase: sin él, un NaN se propagaría por los Math.max y el
+// faltante saldría NaN en vez de 0.
+function aNumero(valor: unknown): number {
+  return Number(valor) || 0
+}
+
+// Lo que falta por llegar de una orden de compra: solicitada menos
+// recibida, nunca negativo. Es el pre-llenado correcto del modal de
+// Recibir: antes se pre-llenaba la cantidad total pedida y al volver
+// a recibir una orden parcial la RPC lo rechazaba con «supera lo
+// solicitado» (la RPC acumula con tope y no duplica stock,
+// auditada 2026-12-01), un error confuso para quien solo quería
+// registrar lo que llegó. Con lo restante, el segundo recibo entra
+// directo.
+export function restantePorRecibir(
+  cantidadSolicitada: number,
+  cantidadRecibida: number,
+): number {
+  return Math.max(0, aNumero(cantidadSolicitada) - aNumero(cantidadRecibida))
+}
+
+// Suma una cantidad a un mapa por producto, creando la entrada si
+// no existe. Existe para no repetir el get-or-0 en cada suma.
+function sumarEnCamino(
+  mapa: Map<string, number>,
+  productoId: string,
+  cantidad: number,
+): void {
+  mapa.set(productoId, (mapa.get(productoId) || 0) + cantidad)
+}
+
+// El mapa de lo en camino de una requisición, creándolo si no existe.
+function mapaEnCamino(
+  porRequisicion: Map<string, Map<string, number>>,
+  requisitionId: string,
+): Map<string, number> {
+  let mapa = porRequisicion.get(requisitionId)
+  if (!mapa) {
+    mapa = new Map<string, number>()
+    porRequisicion.set(requisitionId, mapa)
+  }
+  return mapa
+}
+// Aplica lo en camino a un faltante: nunca deja faltante negativo y
+// devuelve cuánto se descontó, para mostrarlo en la tarjeta.
+function descontarEnCamino(
+  faltante: number,
+  enCamino: number | undefined,
+): { faltante: number; aplicado: number } {
+  const camino = Number(enCamino) || 0
+  const aplicado = Math.min(Math.max(0, faltante), Math.max(0, camino))
+  return { faltante: Math.max(0, faltante - aplicado), aplicado }
+}
+
+export type OrdenCompraEnCamino = {
+  requisitionId: string | null
+  estado: string
+  items: {
+    productoId: string
+    cantidadSolicitada: number
+    cantidadRecibida: number
+  }[]
+}
+
+export type EnCaminoCalculado = {
+  porRequisicion: Map<string, Map<string, number>>
+  total: Map<string, number>
+}
+
+// Lo que ya viene en camino por producto: solicitada menos recibida
+// de las órdenes de compra PENDIENTE. Solo esas: una RECIBIDA ya
+// subió el stock y no se vuelve a contar. Las órdenes sin
+// requisición (vista General) suman al total pero no a ninguna
+// requisición en particular.
+export function calcularEnCamino(
+  ordenesCompra: OrdenCompraEnCamino[],
+): EnCaminoCalculado {
+  const porRequisicion = new Map<string, Map<string, number>>()
+  const total = new Map<string, number>()
+  for (const orden of ordenesCompra) {
+    if (orden.estado !== 'PENDIENTE') continue
+    for (const item of orden.items) {
+      const restante = restantePorRecibir(
+        item.cantidadSolicitada,
+        item.cantidadRecibida,
+      )
+      if (restante <= 0) continue
+      if (!item.productoId) continue
+      sumarEnCamino(total, item.productoId, restante)
+      if (!orden.requisitionId) continue
+      sumarEnCamino(
+        mapaEnCamino(porRequisicion, orden.requisitionId),
+        item.productoId,
+        restante,
+      )
+    }
+  }
+  return { porRequisicion, total }
+}
+
+// Un renglón del faltante: cuánto falta comprar de un artículo
+// después de descontar lo surtible con stock y lo que ya viene en
+// camino. Devuelve null si no hay nada que comprar de él, pero
+// siempre dice cuánto se descontó por lo en camino: el total de la
+// requisición lo necesita aunque el artículo ya no se liste (si
+// todo lo cubre lo en camino, la tarjeta debe decir «en camino»
+// en vez de «se puede surtir completa»).
+type FaltanteItemConstruido = {
+  item: FaltantePorOrdenItem | null
+  enCaminoAplicado: number
+}
+
+function construirFaltanteItem(args: {
+  producto: ProductoStock
+  solicitada: number
+  surtida: number
+  pendiente: number
+  aSurtir: number
+  disponible: number
+  enCamino: number | undefined
+  preciosPorProducto: Map<string, PrecioProveedor[]>
+}): FaltanteItemConstruido {
+  const conCamino = descontarEnCamino(args.pendiente - args.aSurtir, args.enCamino)
+  if (conCamino.faltante <= 0) {
+    return { item: null, enCaminoAplicado: conCamino.aplicado }
+  }
+  const sugerido = proveedorSugerido(
+    args.preciosPorProducto.get(args.producto.id) || [],
+  )
+  return {
+    item: {
+      productoId: args.producto.id,
+      nombre: args.producto.nombre,
+      sku: args.producto.sku,
+      unidadMedida: args.producto.unidadMedida,
+      cantidadSolicitada: args.solicitada,
+      cantidadSurtida: args.surtida,
+      pendiente: args.pendiente,
+      enStock: args.disponible,
+      faltante: conCamino.faltante,
+      enCamino: conCamino.aplicado,
+      proveedorSugerido: sugerido,
+      costoEstimado: sugerido
+        ? conCamino.faltante * sugerido.precioUnitario
+        : null,
+    },
+    enCaminoAplicado: conCamino.aplicado,
+  }
+}
+
+// % surtible de la requisición: lo surtido + lo que se puede surtir
+// con stock, sobre lo solicitado. Sin artículos no hay nada que
+// surtir: 100%.
+function porcentajeSurtibleDe(
+  solicitadoTotal: number,
+  surtibleTotal: number,
+): number {
+  return solicitadoTotal > 0
+    ? Math.round((surtibleTotal / solicitadoTotal) * 100)
+    : 100
+}
+
+// Costo estimado total de lo que falta comprar y si algún artículo
+// no tiene precio registrado (entonces el total es parcial).
+function resumenCostos(faltantes: FaltantePorOrdenItem[]): {
+  costoEstimadoTotal: number
+  tieneSinPrecio: boolean
+} {
+  return {
+    costoEstimadoTotal: faltantes.reduce(
+      (acc, f) => acc + (f.costoEstimado ?? 0),
+      0,
+    ),
+    tieneSinPrecio: faltantes.some((f) => f.costoEstimado === null),
+  }
+}
+
 // Calcula por requisición cuánto se puede surtir con el stock actual y cuánto falta comprar, con proveedor sugerido (el más barato) y costo estimado; el stock se descuenta una sola vez entre artículos del mismo producto.
 //
 // `stockDisponible` (opcional) es el stock que le queda a ESTA
@@ -107,65 +294,58 @@ export function calcularFaltantePorOrden(args: {
   productos: Map<string, ProductoStock>
   preciosPorProducto: Map<string, PrecioProveedor[]>
   stockDisponible?: Map<string, number>
+  // Lo que ya viene en camino para ESTA requisición (órdenes de
+  // compra PENDIENTE vinculadas, solicitada − recibida): se resta
+  // del faltante para no volver a comprar lo que ya se pidió. No
+  // es surtible todavía: el % surtible no lo cuenta.
+  enCamino?: Map<string, number>
 }): FaltantePorOrden {
-  const { ordenId, folio, clienteNombre, estado, createdAt, items, productos, preciosPorProducto, stockDisponible } =
+  const { ordenId, folio, clienteNombre, estado, createdAt, items, productos, preciosPorProducto, stockDisponible, enCamino } =
     args
 
   let solicitadoTotal = 0
   let surtibleTotal = 0
+  let enCaminoTotal = 0
   const faltantes: FaltantePorOrdenItem[] = []
   const demanda: { productoId: string; pendiente: number; enStock: number }[] = []
   const consumo = new Map<string, number>()
+  const enCaminoMapa = enCamino ?? new Map<string, number>()
 
   for (const item of items) {
     const producto = productos.get(item.productoId)
     if (!producto) continue
-    const solicitada = Number(item.cantidadSolicitada) || 0
-    const surtida = Number(item.cantidadSurtida) || 0
+    const solicitada = aNumero(item.cantidadSolicitada)
+    const surtida = aNumero(item.cantidadSurtida)
     const pendiente = Math.max(0, solicitada - surtida)
-    const enStock = Number(producto.stockActual) || 0
+    const enStock = aNumero(producto.stockActual)
     // En el reparto, lo que se puede surtir se limita a lo que queda
     // en el turno de esta requisición; sin reparto es el stock completo.
     const disponible = stockDisponible
       ? Math.max(0, stockDisponible.get(item.productoId) ?? 0)
       : enStock
     const aSurtir = Math.min(disponible, pendiente)
-    const faltante = pendiente - aSurtir
 
     solicitadoTotal += solicitada
     surtibleTotal += surtida + aSurtir
     if (pendiente > 0) demanda.push({ productoId: item.productoId, pendiente, enStock })
-    if (aSurtir > 0) {
-      consumo.set(
-        item.productoId,
-        (consumo.get(item.productoId) || 0) + aSurtir,
-      )
-    }
+    if (aSurtir > 0) sumarEnCamino(consumo, item.productoId, aSurtir)
 
-    if (faltante <= 0) continue
-
-    const sugerido = proveedorSugerido(
-      preciosPorProducto.get(item.productoId) || [],
-    )
-    faltantes.push({
-      productoId: item.productoId,
-      nombre: producto.nombre,
-      sku: producto.sku,
-      unidadMedida: producto.unidadMedida,
-      cantidadSolicitada: solicitada,
-      cantidadSurtida: surtida,
+    const construido = construirFaltanteItem({
+      producto,
+      solicitada,
+      surtida,
       pendiente,
-      enStock: disponible,
-      faltante,
-      proveedorSugerido: sugerido,
-      costoEstimado: sugerido ? faltante * sugerido.precioUnitario : null,
+      aSurtir,
+      disponible,
+      enCamino: enCaminoMapa.get(item.productoId),
+      preciosPorProducto,
     })
+    enCaminoTotal += construido.enCaminoAplicado
+    if (!construido.item) continue
+    faltantes.push(construido.item)
   }
 
-  const porcentajeSurtible =
-    solicitadoTotal > 0
-      ? Math.round((surtibleTotal / solicitadoTotal) * 100)
-      : 100
+  const costos = resumenCostos(faltantes)
 
   return {
     ordenId,
@@ -173,13 +353,11 @@ export function calcularFaltantePorOrden(args: {
     clienteNombre,
     estado,
     createdAt,
-    porcentajeSurtible,
+    porcentajeSurtible: porcentajeSurtibleDe(solicitadoTotal, surtibleTotal),
     faltantes,
-    costoEstimadoTotal: faltantes.reduce(
-      (acc, f) => acc + (f.costoEstimado ?? 0),
-      0,
-    ),
-    tieneSinPrecio: faltantes.some((f) => f.costoEstimado === null),
+    costoEstimadoTotal: costos.costoEstimadoTotal,
+    tieneSinPrecio: costos.tieneSinPrecio,
+    enCaminoTotal,
     demanda,
     consumoStock: [...consumo.entries()].map(([productoId, cantidad]) => ({
       productoId,
@@ -215,6 +393,9 @@ export function calcularFaltantesConStockRepartido(args: {
   }[]
   productos: Map<string, ProductoStock>
   preciosPorProducto: Map<string, PrecioProveedor[]>
+  // Lo en camino por requisición (ver calcularEnCamino): cada tarjeta
+  // descuenta solo lo vinculado a ella.
+  enCaminoPorOrden?: Map<string, Map<string, number>>
 }): FaltantePorOrden[] {
   const stockRestante = new Map<string, number>(
     [...args.productos.entries()].map(([id, p]) => [
@@ -222,6 +403,7 @@ export function calcularFaltantesConStockRepartido(args: {
       Number(p.stockActual) || 0,
     ]),
   )
+  const enCaminoPorOrden = args.enCaminoPorOrden ?? new Map<string, Map<string, number>>()
   return args.ordenes.map((orden) => {
     const resultado = calcularFaltantePorOrden({
       ordenId: orden.ordenId,
@@ -233,6 +415,7 @@ export function calcularFaltantesConStockRepartido(args: {
       productos: args.productos,
       preciosPorProducto: args.preciosPorProducto,
       stockDisponible: stockRestante,
+      enCamino: enCaminoPorOrden.get(orden.ordenId),
     })
     for (const toma of resultado.consumoStock) {
       const restante = stockRestante.get(toma.productoId) ?? 0
@@ -480,33 +663,41 @@ export function resumenCarpetaCompras<
   }
 }
 
-// Consolida el faltante de las órdenes seleccionadas, descontando el
-// stock una sola vez por producto. Si no hay selección, el llamador
-// debe usar el consolidado general ya calculado en el servidor.
-export function consolidarFaltantesSeleccionados(args: {
-  ordenes: { items: ItemDemanda[] }[]
-  productos: Map<string, ProductoStock>
-}): { productoId: string; faltante: number }[] {
+// Demanda pendiente por producto, sumando todas las órdenes: lo que
+// falta por surtir de cada artículo, sin descontar stock todavía.
+function acumularDemanda(ordenes: { items: ItemDemanda[] }[]): Map<string, number> {
   const demandaPorProducto = new Map<string, number>()
-  for (const orden of args.ordenes) {
+  for (const orden of ordenes) {
     for (const item of orden.items) {
       const pendiente = Math.max(
         0,
-        (Number(item.cantidadSolicitada) || 0) -
-          (Number(item.cantidadSurtida) || 0),
+        aNumero(item.cantidadSolicitada) - aNumero(item.cantidadSurtida),
       )
       if (pendiente <= 0) continue
-      demandaPorProducto.set(
-        item.productoId,
-        (demandaPorProducto.get(item.productoId) || 0) + pendiente,
-      )
+      sumarEnCamino(demandaPorProducto, item.productoId, pendiente)
     }
   }
+  return demandaPorProducto
+}
 
+// Consolida el faltante de las órdenes seleccionadas, descontando el
+// stock una sola vez por producto. Si no hay selección, el llamador
+// debe usar el consolidado general ya calculado en el servidor.
+// `enCamino` (opcional) es lo que ya viene en camino en total
+// (órdenes PENDIENTE): también se descuenta una sola vez.
+export function consolidarFaltantesSeleccionados(args: {
+  ordenes: { items: ItemDemanda[] }[]
+  productos: Map<string, ProductoStock>
+  enCamino?: Map<string, number>
+}): { productoId: string; faltante: number }[] {
+  const demandaPorProducto = acumularDemanda(args.ordenes)
+
+  const enCaminoMapa = args.enCamino ?? new Map<string, number>()
   return [...demandaPorProducto.entries()]
     .map(([productoId, demanda]) => {
-      const stock = Number(args.productos.get(productoId)?.stockActual) || 0
-      return { productoId, faltante: Math.max(0, demanda - stock) }
+      const stock = aNumero(args.productos.get(productoId)?.stockActual)
+      const camino = aNumero(enCaminoMapa.get(productoId))
+      return { productoId, faltante: Math.max(0, demanda - stock - camino) }
     })
     .filter((f) => f.faltante > 0)
 }

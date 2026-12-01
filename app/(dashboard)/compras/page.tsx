@@ -3,6 +3,7 @@ import ComprasClient from './ComprasClient'
 import TransicionPagina from '@/components/ui/TransicionPagina'
 import {
   calcularFaltantesConStockRepartido,
+  calcularEnCamino,
   type FaltantePorOrden,
   type PrecioProveedor,
   type ProductoStock,
@@ -11,6 +12,7 @@ import {
 type Relacion<T> = T | T[] | null
 
 type ItemActivo = {
+  id: string
   cantidad_solicitada: number | string
   cantidad_surtida: number | string | null
   producto_id: string
@@ -85,13 +87,34 @@ export default async function ComprasPage({
   const { data: ordenesActivas } = await supabase
     .from('ordenes')
     .select(
-      `id, folio, estado, created_at, clientes (nombre), orden_items (cantidad_solicitada, cantidad_surtida, producto_id)`,
+      `id, folio, estado, created_at, clientes (nombre), orden_items (id, cantidad_solicitada, cantidad_surtida, producto_id)`,
     )
     .in('estado', ['PENDIENTE', 'PARCIAL'])
+
+  // Marca "Sin surtir" (Alex, 2026-11-25): consulta aparte y
+  // tolerante — si la migración aún no se corrió, la columna no existe
+  // y la consulta falla; Compras sigue funcionando con todo surtible.
+  const idsActivas = (
+    (ordenesActivas as unknown as OrdenActiva[] | null) || []
+  ).map((o) => o.id)
+  const { data: flagsSinSurtir } =
+    idsActivas.length > 0
+      ? await supabase
+          .from('orden_items')
+          .select('id, sin_surtir')
+          .in('orden_id', idsActivas)
+      : { data: null }
+  const sinSurtirIds = new Set(
+    (flagsSinSurtir || [])
+      .filter((f) => !!(f as { sin_surtir?: boolean }).sin_surtir)
+      .map((f) => f.id as string),
+  )
 
   const demandaPorProducto: Record<string, number> = {}
   ;(ordenesActivas as unknown as OrdenActiva[] | null)?.forEach((orden) => {
     orden.orden_items?.forEach((item: ItemActivo) => {
+      // Solo registro: no genera demanda ni se compra.
+      if (sinSurtirIds.has(item.id)) return
       const pendiente = Number(item.cantidad_solicitada) - Number(item.cantidad_surtida)
       if (pendiente > 0) {
         demandaPorProducto[item.producto_id] = (demandaPorProducto[item.producto_id] || 0) + pendiente
@@ -101,12 +124,9 @@ export default async function ComprasPage({
 
   const { data: productos } = await supabase.from('productos').select('id, nombre, sku, stock_actual, unidad_medida')
 
-  const faltantes = (productos || []).map(prod => {
-    const requerido = demandaPorProducto[prod.id] || 0
-    const stock = Number(prod.stock_actual) || 0
-    const faltante = Math.max(0, requerido - stock)
-    return { ...prod, requerido, stock, faltante }
-  }).filter(p => p.faltante > 0)
+  // El faltante general se calcula más abajo, después de saber lo
+  // que ya viene en camino (órdenes de compra PENDIENTE): sin
+  // restarlo, la vista General pedía comprar dos veces lo mismo.
 
   // 2. Traer datos de forma separada (A PRUEBA DE FALLOS)
   const [
@@ -179,35 +199,6 @@ export default async function ComprasPage({
       ? clientes[0]?.nombre || 'Cliente desconocido'
       : clientes?.nombre || 'Cliente desconocido'
 
-  // Reparto de stock por antigüedad (Alex, 2026-11-23): las
-  // requisiciones se calculan de la más antigua a la más reciente y
-  // cada una consume del stock lo que le toca; lo que sobra pasa a la
-  // siguiente. Antes, cada requisición restaba el stock completo por
-  // su cuenta y un producto pedido en varias quedaba con faltante 0
-  // en todas las tarjetas aunque juntas sí les faltara. Las más
-  // antiguas primero: son las que Alex y su jefe priorizan cada mañana.
-  const ordenesPorAntiguedad = [
-    ...((ordenesActivas as unknown as OrdenActiva[] | null) || []),
-  ].sort((a, b) => a.created_at.localeCompare(b.created_at))
-
-  const faltantesPorOrden: FaltantePorOrden[] =
-    calcularFaltantesConStockRepartido({
-      ordenes: ordenesPorAntiguedad.map((orden) => ({
-        ordenId: orden.id,
-        folio: orden.folio,
-        clienteNombre: nombreCliente(orden.clientes),
-        estado: orden.estado,
-        createdAt: orden.created_at,
-        items: (orden.orden_items || []).map((item) => ({
-          productoId: item.producto_id,
-          cantidadSolicitada: Number(item.cantidad_solicitada) || 0,
-          cantidadSurtida: Number(item.cantidad_surtida) || 0,
-        })),
-      })),
-      productos: productosMap,
-      preciosPorProducto,
-    })
-
   // 5. Vínculo compra -> requisición (Fase 1c ampliada). La columna
   // requisition_id solo existe después de correr la migración
   // 20261106010000_add_requisition_id_to_ordenes_compra.sql: si la
@@ -246,12 +237,79 @@ export default async function ComprasPage({
     }
   }
 
+  // Lo que ya viene en camino (doble inventario, Alex 2026-12-01):
+  // solicitada menos recibida en órdenes de compra PENDIENTE, por
+  // requisición vinculada y en total. Se resta del faltante general
+  // y del de cada tarjeta, para no volver a comprar lo que ya se
+  // pidió. Las órdenes sin vínculo (vista General) solo suman al total.
+  const ordenesNormalizadas = normalizarOrdenes(
+    ordenesCompra,
+    vinculos,
+    infoRequisicion,
+  )
+  const enCamino = calcularEnCamino(
+    ordenesNormalizadas.map((orden) => ({
+      requisitionId: orden.requisicion?.id ?? null,
+      estado: orden.estado,
+      items: (orden.orden_compra_items || []).map((item) => ({
+        productoId: item.productos?.id ?? '',
+        cantidadSolicitada: Number(item.cantidad_solicitada) || 0,
+        cantidadRecibida: Number(item.cantidad_recibida) || 0,
+      })),
+    })),
+  )
+
+  // Faltante general: demanda menos stock menos lo que ya viene en
+  // camino. Sin restar lo en camino, la vista General pedía comprar
+  // dos veces lo mismo.
+  const faltantes = (productos || []).map(prod => {
+    const requerido = demandaPorProducto[prod.id] || 0
+    const stock = Number(prod.stock_actual) || 0
+    const camino = Number(enCamino.total.get(prod.id)) || 0
+    const faltante = Math.max(0, requerido - stock - camino)
+    return { ...prod, requerido, stock, faltante }
+  }).filter(p => p.faltante > 0)
+
+  // Reparto de stock por antigüedad (Alex, 2026-11-23): las
+  // requisiciones se calculan de la más antigua a la más reciente y
+  // cada una consume del stock lo que le toca; lo que sobra pasa a la
+  // siguiente. Antes, cada requisición restaba el stock completo por
+  // su cuenta y un producto pedido en varias quedaba con faltante 0
+  // en todas las tarjetas aunque juntas sí les faltara. Las más
+  // antiguas primero: son las que Alex y su jefe priorizan cada mañana.
+  const ordenesPorAntiguedad = [
+    ...((ordenesActivas as unknown as OrdenActiva[] | null) || []),
+  ].sort((a, b) => a.created_at.localeCompare(b.created_at))
+
+  const faltantesPorOrden: FaltantePorOrden[] =
+    calcularFaltantesConStockRepartido({
+      ordenes: ordenesPorAntiguedad.map((orden) => ({
+        ordenId: orden.id,
+        folio: orden.folio,
+        clienteNombre: nombreCliente(orden.clientes),
+        estado: orden.estado,
+        createdAt: orden.created_at,
+        // Solo registro: los marcados "Sin surtir" no entran al
+        // cálculo de faltante de esta requisición.
+        items: (orden.orden_items || [])
+          .filter((item) => !sinSurtirIds.has(item.id))
+          .map((item) => ({
+            productoId: item.producto_id,
+            cantidadSolicitada: Number(item.cantidad_solicitada) || 0,
+            cantidadSurtida: Number(item.cantidad_surtida) || 0,
+          })),
+      })),
+      productos: productosMap,
+      preciosPorProducto,
+      enCaminoPorOrden: enCamino.porRequisicion,
+    })
+
   return (
     <TransicionPagina>
     <ComprasClient
       faltantes={faltantes}
       proveedores={proveedores || []}
-      ordenesCompra={normalizarOrdenes(ordenesCompra, vinculos, infoRequisicion)}
+      ordenesCompra={ordenesNormalizadas}
       requisiciones={normalizarRequisiciones(requisicionesCrudas)}
       faltantesPorOrden={faltantesPorOrden}
       ordenIdInicial={ordenIdInicial}

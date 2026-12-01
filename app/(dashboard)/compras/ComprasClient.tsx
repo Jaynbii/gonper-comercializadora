@@ -32,6 +32,7 @@ import {
   construirItemsRecepcion,
   filtrarCompraSeleccionada,
   puedeEliminarOrdenCompra,
+  restantePorRecibir,
   resumenCarpetaCompras,
   type FaltantePorOrden,
   type GrupoCompraProveedor,
@@ -202,10 +203,19 @@ function PorOrdenCards({
             </div>
 
             {orden.faltantes.length === 0 ? (
-              <p className="mt-3 border-t border-gonper-border pt-3 text-[12.5px] text-gonper-success">
-                Sin faltantes: esta requisición se puede surtir completa con el
-                stock actual.
-              </p>
+              orden.enCaminoTotal > 0 ? (
+                <p className="mt-3 border-t border-gonper-border pt-3 text-[12.5px] text-gonper-warning">
+                  Sin faltantes por comprar: hay{' '}
+                  {numero.format(orden.enCaminoTotal)}{' '}
+                  {orden.enCaminoTotal === 1 ? 'artículo' : 'artículos'} en
+                  camino. Cuando lleguen, la requisición se podrá surtir.
+                </p>
+              ) : (
+                <p className="mt-3 border-t border-gonper-border pt-3 text-[12.5px] text-gonper-success">
+                  Sin faltantes: esta requisición se puede surtir completa con el
+                  stock actual.
+                </p>
+              )
             ) : (
               <>
                 <ul className="mt-3 space-y-2 border-t border-gonper-border pt-3">
@@ -219,6 +229,9 @@ function PorOrdenCards({
                         <span className="text-gonper-muted">
                           · Faltan {numero.format(item.faltante)}{' '}
                           {item.unidadMedida || ''}
+                          {item.enCamino > 0 && (
+                            <> · En camino {numero.format(item.enCamino)}</>
+                          )}
                         </span>
                       </span>
                       <span className="shrink-0 text-gonper-muted">
@@ -1157,7 +1170,14 @@ export default function ComprasClient({
     setErrorRecepcion('')
     const inicial: Record<string, number> = {}
     ;(orden.orden_compra_items || []).forEach((item) => {
-      inicial[item.id] = Number(item.cantidad_solicitada)
+      // Lo que falta por llegar, no el total pedido: antes se
+      // pre-llenaba la cantidad completa y al volver a recibir una
+      // orden parcial la RPC lo rechazaba con «supera lo
+      // solicitado» (la RPC acumula con tope y no duplica stock,
+      // auditada 2026-12-01), un error confuso para quien solo
+      // quería registrar lo que llegó. Con lo restante, el segundo
+      // recibo entra directo.
+      inicial[item.id] = restantePorRecibir(Number(item.cantidad_solicitada), Number(item.cantidad_recibida ?? 0))
     })
     setCantidadesRecibidas(inicial)
   }

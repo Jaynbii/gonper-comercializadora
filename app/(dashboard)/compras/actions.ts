@@ -191,6 +191,24 @@ export async function generarOrdenCompra(
 // Registra la recepción parcial o completa de mercancía.
 // La actualización del inventario y del movimiento se ejecuta dentro
 // de la función SQL recibir_mercancia, en una sola transacción.
+type ClienteSupabaseCompras = Awaited<ReturnType<typeof createClient>>
+
+// Estado actual de una orden de compra, o null si no existe. Existe
+// para que recibirMercancia no crezca más: la verificación de
+// pendiente va antes de llamar a la RPC.
+async function leerEstadoOrden(
+  supabase: ClienteSupabaseCompras,
+  ordenCompraId: string,
+): Promise<string | null> {
+  const { data } = await supabase
+    .from('ordenes_compra')
+    .select('estado')
+    .eq('id', ordenCompraId)
+    .single()
+  if (!data) return null
+  return data.estado
+}
+
 export async function recibirMercancia(
   ordenCompraId: string,
   items: ItemRecepcion[]
@@ -240,6 +258,23 @@ export async function recibirMercancia(
 
   if (new Set(ids).size !== ids.length) {
     return { success: false, error: 'Hay artículos duplicados en la recepción' }
+  }
+
+  // La RPC también verifica el estado (auditada 2026-12-01: PENDIENTE
+  // con FOR UPDATE, acumula con tope en lo solicitado), pero se
+  // verifica aquí primero para devolver un mensaje claro en español
+  // antes de llamarla: una orden ya recibida no se puede recibir dos
+  // veces, el stock ya subió al recibirla.
+  const estadoOrden = await leerEstadoOrden(supabase, ordenCompraId)
+  if (!estadoOrden) {
+    return { success: false, error: 'No se encontró la orden de compra.' }
+  }
+  if (estadoOrden !== 'PENDIENTE') {
+    return {
+      success: false,
+      error:
+        'Esta orden de compra ya fue recibida (o ya no está pendiente): el stock ya subió al recibirla y no se puede recibir dos veces.',
+    }
   }
 
   const { data, error } = await supabase.rpc('recibir_mercancia', {
