@@ -8,10 +8,11 @@ import { inflateSync } from 'node:zlib'
 // como el logo». Al instalar la app, el icono de la pantalla de inicio
 // era una G verde oscura (#164E41) de una paleta vieja, no el logo de
 // Gonper. Ahora es EL LOGO: la palabra GONPER con el cubo aqua como O,
-// recortada de public/logo-gonper.png, sobre blanco, con manifiesto PWA
-// (nombre, iconos 192/512, colores) y apple-icon para iOS. El favicon
-// de la pestaña sigue siendo la G blanca sobre petróleo, que a 16 px se
-// lee mejor que el logo entero.
+// recortada de public/logo-gonper.png, SIN FONDO (transparente, como el
+// logo original — Alex, 30 nov 22:21: «el nombre o logo de la app era
+// sin fondo»), con manifiesto PWA (nombre, iconos 192/512, colores) y
+// apple-icon para iOS. El favicon de la pestaña sigue siendo la G
+// blanca sobre petróleo, que a 16 px se lee mejor que el logo entero.
 function leer(ruta: string): Buffer {
   return readFileSync(new URL(ruta, import.meta.url))
 }
@@ -99,6 +100,15 @@ function contarPixeles(buf: Buffer, predicado: PredicadoPixel): number {
   return n
 }
 
+function alfaEn(buf: Buffer, x: number, y: number): number {
+  // Alfa del pixel (x, y): 0 = transparente. Línea recta, sin ramas.
+  const { ancho, tipoColor, datos } = leerPng(buf)
+  const canales = canalesDe(tipoColor)
+  const crudo = inflateSync(datos)
+  const paso = ancho * canales + 1
+  return crudo[y * paso + 1 + x * canales + 3]
+}
+
 test('icono: el favicon es la G blanca sobre petróleo, no la verde vieja', () => {
   const svg = leer('../app/icon.svg').toString('utf8').toLowerCase()
   assert.ok(!svg.includes('#164e41'), 'el icono sigue verde oscuro')
@@ -128,4 +138,25 @@ test('icono: los PNG de instalación existen, miden lo que dicen y son el logo G
   assert.ok(aqua > 512 * 512 * 0.005, `el icono 512 casi no tiene aqua: ${aqua} px`)
   const letra = contarPixeles(icono512, esLetra)
   assert.ok(letra > 5000, `el icono 512 casi no tiene letras: ${letra} px`)
+})
+
+test('icono: el logo va SIN FONDO (transparente, como el logo original)', () => {
+  // Las esquinas quedan fuera de la palabra: si no son transparentes,
+  // el icono trae fondo (blanco) y no es el logo sin fondo de Alex.
+  const icono512 = leer('../public/icon-512.png')
+  assert.equal(leerPng(icono512).tipoColor, 6, 'el icono 512 debe ser RGBA')
+  assert.equal(alfaEn(icono512, 0, 0), 0, 'la esquina debe ser transparente')
+  assert.equal(alfaEn(icono512, 511, 0), 0, 'la esquina debe ser transparente')
+  assert.equal(alfaEn(icono512, 0, 511), 0, 'la esquina debe ser transparente')
+  assert.equal(alfaEn(icono512, 511, 511), 0, 'la esquina debe ser transparente')
+  assert.equal(
+    leerPng(leer('../public/icon-192.png')).tipoColor,
+    6,
+    'el icono 192 debe ser RGBA',
+  )
+  assert.equal(
+    leerPng(leer('../app/apple-icon.png')).tipoColor,
+    6,
+    'el apple-icon debe ser RGBA',
+  )
 })
