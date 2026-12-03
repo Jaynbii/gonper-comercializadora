@@ -2,10 +2,8 @@ import { createClient } from '@/utils/supabase/server'
 import Link from 'next/link'
 import { CheckCircle2, FilePlus2, FileText, Upload } from 'lucide-react'
 import ProcesarPdfButton from './ProcesarPdfButton'
-import ListaRequisiciones, {
-  nombreCliente,
-  type Orden,
-} from './ListaRequisiciones'
+import ListaRequisiciones, { type Orden } from './ListaRequisiciones'
+import { nombreCliente } from '@/utils/nombreCliente'
 import EmptyState from '@/components/ui/EmptyState'
 import TransicionPagina from '@/components/ui/TransicionPagina'
 import PageHeader from '@/components/ui/PageHeader'
