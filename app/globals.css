@@ -323,6 +323,27 @@
     transform: scale(0.88);
   }
 
+  /* Misma palomita para el botón role="checkbox" de "Elegir para
+   * comprar" (Compras): sin input nativo no hay peer que mandar, así
+   * que la dibuja el aria-checked del botón. El botón existe porque
+   * el input escondido (sr-only, 1 px) recibía el foco al tocarlo y
+   * Chrome desplazaba la página para mostrarlo: cada clic duplicaba
+   * el scrollTop y la vista caía en la zona blanca bajo el contenido
+   * (Alex, 2026-12-04). Con el botón visible no hay nada escondido
+   * a lo que desplazar. */
+  .check-btn[aria-checked="true"] .check-box {
+    background-color: var(--color-gonper-primary);
+    border-color: var(--color-gonper-primary);
+  }
+
+  .check-btn[aria-checked="true"] .check-box svg path {
+    stroke-dashoffset: 0;
+  }
+
+  .check-btn:active .check-box {
+    transform: scale(0.88);
+  }
+
   .peer:focus-visible + .check-box {
     outline: 2px solid var(--color-gonper-primary);
     outline-offset: 2px;
