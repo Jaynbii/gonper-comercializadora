@@ -208,15 +208,18 @@ export function calcularEnCamino(
 // selección de Compras descuenta del consolidado solo lo vinculado
 // a las requisiciones elegidas, no lo de otras ni lo de la vista
 // General (que no tiene requisición). Lo que viene en camino no se
-// vuelve a comprar.
+// vuelve a comprar. El desglose es opcional: si una requisición
+// viene sin él (p. ej. datos de antes del cambio), se toma como 0
+// en vez de romper la pantalla — la vista de Compras no puede
+// quedarse en blanco por un dato incompleto (Alex, 2026-12-04).
 export function sumarEnCaminoDeOrdenes(
   ordenes: {
-    enCaminoPorProducto: { productoId: string; cantidad: number }[]
+    enCaminoPorProducto?: { productoId: string; cantidad: number }[]
   }[],
 ): Map<string, number> {
   const total = new Map<string, number>()
   for (const orden of ordenes) {
-    for (const { productoId, cantidad } of orden.enCaminoPorProducto) {
+    for (const { productoId, cantidad } of orden.enCaminoPorProducto ?? []) {
       sumarEnCamino(total, productoId, cantidad)
     }
   }

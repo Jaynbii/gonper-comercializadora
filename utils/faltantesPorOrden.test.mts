@@ -837,3 +837,12 @@ test('sumarEnCaminoDeOrdenes junta lo en camino de las requisiciones elegidas', 
   assert.equal(total.get('prod-jabon'), 3)
   assert.equal(total.size, 2)
 })
+
+test('sumarEnCaminoDeOrdenes: requisición sin desglose se toma como 0, no truena', () => {
+  const total = sumarEnCaminoDeOrdenes([
+    { enCaminoPorProducto: [{ productoId: 'prod-papel', cantidad: 4 }] },
+    {},
+  ])
+  assert.equal(total.get('prod-papel'), 4)
+  assert.equal(total.size, 1)
+})
