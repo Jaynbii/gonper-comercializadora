@@ -177,21 +177,21 @@ function PorOrdenCards({
                   escritorio vuelven a ir en fila. Antes iban en una sola
                   fila y a 360px el botón "Ir a surtir" se salía de la card. */}
               <div className="flex w-full flex-col gap-2 sm:w-auto sm:shrink-0 sm:flex-row sm:items-center">
-                <label className="flex min-h-11 cursor-pointer items-center gap-2 text-[12.5px] font-medium">
-                  <input
-                    type="checkbox"
-                    className="peer sr-only"
-                    checked={seleccionada}
-                    onChange={() => onToggle(orden.ordenId)}
-                    aria-label={`Seleccionar requisición ${orden.folio} para comprar su faltante`}
-                  />
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={seleccionada}
+                  aria-label={`Seleccionar requisición ${orden.folio} para comprar su faltante`}
+                  onClick={() => onToggle(orden.ordenId)}
+                  className="check-btn flex min-h-11 cursor-pointer items-center gap-2 text-[12.5px] font-medium"
+                >
                   <span aria-hidden="true" className="check-box">
                     <svg viewBox="0 0 20 20">
                       <path d="M4 10.5 8.5 15 16 6.5" />
                     </svg>
                   </span>
                   Elegir para comprar
-                </label>
+                </button>
                 <Link
                   href={`/ordenes/${orden.ordenId}`}
                   transitionTypes={['nav-forward']}
