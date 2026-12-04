@@ -74,6 +74,12 @@ export type FaltantePorOrden = {
   // todavía: solo explica por qué el faltante es menor de lo que
   // sería sin esas compras.
   enCaminoTotal: number
+  // Lo en camino POR PRODUCTO de esta requisición (lo mismo que
+  // enCaminoTotal, desglosado): la selección de varias
+  // requisiciones en Compras suma estos desgloses para descontar lo
+  // en camino del faltante consolidado, y no volver a comprar lo que
+  // ya se pidió (doble inventario, Alex 2026-12-01).
+  enCaminoPorProducto: { productoId: string; cantidad: number }[]
   // Demanda pendiente por producto (incluye artículos ya cubiertos),
   // para recalcular el consolidado de las órdenes seleccionadas
   // descontando el stock una sola vez.
@@ -196,6 +202,25 @@ export function calcularEnCamino(
     }
   }
   return { porRequisicion, total }
+}
+
+// Suma lo en camino por producto de varias requisiciones: la
+// selección de Compras descuenta del consolidado solo lo vinculado
+// a las requisiciones elegidas, no lo de otras ni lo de la vista
+// General (que no tiene requisición). Lo que viene en camino no se
+// vuelve a comprar.
+export function sumarEnCaminoDeOrdenes(
+  ordenes: {
+    enCaminoPorProducto: { productoId: string; cantidad: number }[]
+  }[],
+): Map<string, number> {
+  const total = new Map<string, number>()
+  for (const orden of ordenes) {
+    for (const { productoId, cantidad } of orden.enCaminoPorProducto) {
+      sumarEnCamino(total, productoId, cantidad)
+    }
+  }
+  return total
 }
 
 // Un renglón del faltante: cuánto falta comprar de un artículo
@@ -358,6 +383,9 @@ export function calcularFaltantePorOrden(args: {
     costoEstimadoTotal: costos.costoEstimadoTotal,
     tieneSinPrecio: costos.tieneSinPrecio,
     enCaminoTotal,
+    enCaminoPorProducto: [...enCaminoMapa.entries()].map(
+      ([productoId, cantidad]) => ({ productoId, cantidad }),
+    ),
     demanda,
     consumoStock: [...consumo.entries()].map(([productoId, cantidad]) => ({
       productoId,

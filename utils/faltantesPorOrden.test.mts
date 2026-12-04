@@ -6,6 +6,7 @@ import {
   calcularFaltantesConStockRepartido,
   consolidarFaltantesSeleccionados,
   calcularEnCamino,
+  sumarEnCaminoDeOrdenes,
   restantePorRecibir,
   proveedorSugerido,
   agruparCompraPorProveedor,
@@ -791,4 +792,48 @@ test('artículo sin producto en el catálogo se salta sin romper el cálculo', (
   })
   assert.equal(orden.faltantes.length, 1)
   assert.equal(orden.faltantes[0].productoId, 'prod-papel')
+})
+
+test('en camino por producto queda expuesto para la selección de Compras', () => {
+  const orden = calcularFaltantePorOrden({
+    ordenId: 'ord-1',
+    folio: 'REQ-0001',
+    clienteNombre: 'Cliente',
+    estado: 'PENDIENTE',
+    createdAt: '2026-11-10',
+    items: [{ productoId: 'prod-papel', cantidadSolicitada: 10, cantidadSurtida: 0 }],
+    productos,
+    preciosPorProducto: precios,
+    enCamino: new Map([['prod-papel', 4]]),
+  })
+  assert.deepEqual(orden.enCaminoPorProducto, [
+    { productoId: 'prod-papel', cantidad: 4 },
+  ])
+  const sinCamino = calcularFaltantePorOrden({
+    ordenId: 'ord-2',
+    folio: 'REQ-0002',
+    clienteNombre: 'Cliente',
+    estado: 'PENDIENTE',
+    createdAt: '2026-11-10',
+    items: [{ productoId: 'prod-papel', cantidadSolicitada: 10, cantidadSurtida: 0 }],
+    productos,
+    preciosPorProducto: precios,
+  })
+  assert.deepEqual(sinCamino.enCaminoPorProducto, [])
+})
+
+test('sumarEnCaminoDeOrdenes junta lo en camino de las requisiciones elegidas', () => {
+  const total = sumarEnCaminoDeOrdenes([
+    { enCaminoPorProducto: [{ productoId: 'prod-papel', cantidad: 4 }] },
+    {
+      enCaminoPorProducto: [
+        { productoId: 'prod-papel', cantidad: 2 },
+        { productoId: 'prod-jabon', cantidad: 3 },
+      ],
+    },
+    { enCaminoPorProducto: [] },
+  ])
+  assert.equal(total.get('prod-papel'), 6)
+  assert.equal(total.get('prod-jabon'), 3)
+  assert.equal(total.size, 2)
 })
