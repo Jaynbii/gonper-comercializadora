@@ -5,6 +5,9 @@ import {
   calcularFaltantePorOrden,
   calcularFaltantesConStockRepartido,
   consolidarFaltantesSeleccionados,
+  calcularEnCamino,
+  sumarEnCaminoDeOrdenes,
+  restantePorRecibir,
   proveedorSugerido,
   agruparCompraPorProveedor,
   filtrarCompraSeleccionada,
@@ -165,6 +168,7 @@ test('agruparCompraPorProveedor con todo sin precio no genera grupos', () => {
       pendiente: 5,
       enStock: 0,
       faltante: 5,
+      enCamino: 0,
       proveedorSugerido: null,
       costoEstimado: null,
     },
@@ -613,4 +617,223 @@ test('stockDisponible limita lo que se puede surtir sin tocar demanda.enStock', 
     { productoId: 'prod-escoba', cantidad: 60 },
   ])
   assert.equal(orden.porcentajeSurtible, 86)
+})
+
+// Doble inventario (Alex, 2026-12-01: 3 Pinol y 4 Cloro de más): el
+// faltante no descontaba lo ya pedido en órdenes de compra PENDIENTE,
+// así que la tarjeta seguía mostrando «faltan X» después de comprar y
+// al comprar otra vez el inventario subía doble al recibir. Lo «en
+// camino» (solicitada − recibida en órdenes PENDIENTE) se resta del
+// faltante y se muestra en la tarjeta, para no volver a comprar lo
+// que ya viene.
+test('restantePorRecibir: lo que falta por llegar, nunca negativo', () => {
+  assert.equal(restantePorRecibir(10, 3), 7)
+  assert.equal(restantePorRecibir(10, 10), 0)
+  assert.equal(restantePorRecibir(5, 8), 0)
+  assert.equal(restantePorRecibir(10, 0), 10)
+})
+
+test('calcularEnCamino: solo órdenes PENDIENTE, por requisición y en total', () => {
+  const resultado = calcularEnCamino([
+    {
+      requisitionId: 'req-1',
+      estado: 'PENDIENTE',
+      items: [
+        { productoId: 'prod-papel', cantidadSolicitada: 10, cantidadRecibida: 3 },
+        { productoId: 'prod-jabon', cantidadSolicitada: 4, cantidadRecibida: 4 },
+        { productoId: '', cantidadSolicitada: 5, cantidadRecibida: 0 },
+      ],
+    },
+    {
+      requisitionId: 'req-1',
+      estado: 'RECIBIDA',
+      items: [
+        { productoId: 'prod-papel', cantidadSolicitada: 99, cantidadRecibida: 0 },
+      ],
+    },
+    {
+      requisitionId: null,
+      estado: 'PENDIENTE',
+      items: [
+        { productoId: 'prod-papel', cantidadSolicitada: 5, cantidadRecibida: 0 },
+      ],
+    },
+    {
+      requisitionId: 'req-1',
+      estado: 'PENDIENTE',
+      items: [
+        { productoId: 'prod-papel', cantidadSolicitada: 2, cantidadRecibida: 0 },
+      ],
+    },
+  ])
+  assert.equal(resultado.porRequisicion.get('req-1')?.get('prod-papel'), 9)
+  assert.equal(resultado.porRequisicion.get('req-1')?.get('prod-jabon'), undefined)
+  assert.equal(resultado.total.get('prod-papel'), 14)
+  assert.equal(resultado.total.get('prod-jabon'), undefined)
+  assert.equal(resultado.total.get(''), undefined)
+})
+
+test('en camino cubre el faltante: piden 10, hay 6, vienen 4, faltan 0', () => {
+  const orden = calcularFaltantePorOrden({
+    ordenId: 'ord-1',
+    folio: 'REQ-0001',
+    clienteNombre: 'Cliente',
+    estado: 'PENDIENTE',
+    createdAt: '2026-11-10',
+    items: [{ productoId: 'prod-papel', cantidadSolicitada: 10, cantidadSurtida: 0 }],
+    productos,
+    preciosPorProducto: precios,
+    enCamino: new Map([['prod-papel', 4]]),
+  })
+  assert.equal(orden.faltantes.length, 0)
+  assert.equal(orden.enCaminoTotal, 4)
+  // Lo en camino no es surtible todavía: el % no lo cuenta.
+  assert.equal(orden.porcentajeSurtible, 60)
+})
+
+test('en camino parcial: piden 10, hay 6, vienen 2, faltan 2', () => {
+  const orden = calcularFaltantePorOrden({
+    ordenId: 'ord-1',
+    folio: 'REQ-0001',
+    clienteNombre: 'Cliente',
+    estado: 'PENDIENTE',
+    createdAt: '2026-11-10',
+    items: [{ productoId: 'prod-papel', cantidadSolicitada: 10, cantidadSurtida: 0 }],
+    productos,
+    preciosPorProducto: precios,
+    enCamino: new Map([['prod-papel', 2]]),
+  })
+  assert.equal(orden.faltantes.length, 1)
+  assert.equal(orden.faltantes[0].faltante, 2)
+  assert.equal(orden.faltantes[0].enCamino, 2)
+  assert.equal(orden.enCaminoTotal, 2)
+})
+
+test('en camino mayor que el faltante no deja faltante negativo', () => {
+  const orden = calcularFaltantePorOrden({
+    ordenId: 'ord-1',
+    folio: 'REQ-0001',
+    clienteNombre: 'Cliente',
+    estado: 'PENDIENTE',
+    createdAt: '2026-11-10',
+    items: [{ productoId: 'prod-papel', cantidadSolicitada: 10, cantidadSurtida: 0 }],
+    productos,
+    preciosPorProducto: precios,
+    enCamino: new Map([['prod-papel', 99]]),
+  })
+  assert.equal(orden.faltantes.length, 0)
+  assert.equal(orden.enCaminoTotal, 4)
+})
+
+test('reparto con en camino: solo la requisición vinculada descuenta lo suyo', () => {
+  const resultados = calcularFaltantesConStockRepartido({
+    ordenes: [
+      {
+        ordenId: 'ord-vieja',
+        folio: 'REQ-0001',
+        clienteNombre: 'Cliente',
+        estado: 'PENDIENTE',
+        createdAt: '2026-11-01',
+        items: [{ productoId: 'prod-papel', cantidadSolicitada: 10, cantidadSurtida: 0 }],
+      },
+      {
+        ordenId: 'ord-nueva',
+        folio: 'REQ-0002',
+        clienteNombre: 'Cliente',
+        estado: 'PENDIENTE',
+        createdAt: '2026-11-02',
+        items: [{ productoId: 'prod-papel', cantidadSolicitada: 10, cantidadSurtida: 0 }],
+      },
+    ],
+    productos,
+    preciosPorProducto: precios,
+    enCaminoPorOrden: new Map([
+      ['ord-vieja', new Map([['prod-papel', 4]])],
+    ]),
+  })
+  assert.equal(resultados[0].faltantes.length, 0)
+  assert.equal(resultados[0].enCaminoTotal, 4)
+  assert.equal(resultados[1].faltantes[0].faltante, 10)
+  assert.equal(resultados[1].enCaminoTotal, 0)
+})
+
+test('consolidar con en camino: la selección descuenta lo que ya viene', () => {
+  const resultado = consolidarFaltantesSeleccionados({
+    ordenes: [
+      { items: [{ productoId: 'prod-papel', cantidadSolicitada: 10, cantidadSurtida: 0 }] },
+    ],
+    productos,
+    enCamino: new Map([['prod-papel', 2]]),
+  })
+  assert.deepEqual(resultado, [{ productoId: 'prod-papel', faltante: 2 }])
+  const cubierto = consolidarFaltantesSeleccionados({
+    ordenes: [
+      { items: [{ productoId: 'prod-papel', cantidadSolicitada: 10, cantidadSurtida: 0 }] },
+    ],
+    productos,
+    enCamino: new Map([['prod-papel', 4]]),
+  })
+  assert.deepEqual(cubierto, [])
+})
+
+test('artículo sin producto en el catálogo se salta sin romper el cálculo', () => {
+  const orden = calcularFaltantePorOrden({
+    ordenId: 'ord-1',
+    folio: 'REQ-0001',
+    clienteNombre: 'Cliente',
+    estado: 'PENDIENTE',
+    createdAt: '2026-11-10',
+    items: [
+      { productoId: 'prod-fantasma', cantidadSolicitada: 5, cantidadSurtida: 0 },
+      { productoId: 'prod-papel', cantidadSolicitada: 10, cantidadSurtida: 0 },
+    ],
+    productos,
+    preciosPorProducto: precios,
+  })
+  assert.equal(orden.faltantes.length, 1)
+  assert.equal(orden.faltantes[0].productoId, 'prod-papel')
+})
+
+test('en camino por producto queda expuesto para la selección de Compras', () => {
+  const orden = calcularFaltantePorOrden({
+    ordenId: 'ord-1',
+    folio: 'REQ-0001',
+    clienteNombre: 'Cliente',
+    estado: 'PENDIENTE',
+    createdAt: '2026-11-10',
+    items: [{ productoId: 'prod-papel', cantidadSolicitada: 10, cantidadSurtida: 0 }],
+    productos,
+    preciosPorProducto: precios,
+    enCamino: new Map([['prod-papel', 4]]),
+  })
+  assert.deepEqual(orden.enCaminoPorProducto, [
+    { productoId: 'prod-papel', cantidad: 4 },
+  ])
+  const sinCamino = calcularFaltantePorOrden({
+    ordenId: 'ord-2',
+    folio: 'REQ-0002',
+    clienteNombre: 'Cliente',
+    estado: 'PENDIENTE',
+    createdAt: '2026-11-10',
+    items: [{ productoId: 'prod-papel', cantidadSolicitada: 10, cantidadSurtida: 0 }],
+    productos,
+    preciosPorProducto: precios,
+  })
+  assert.deepEqual(sinCamino.enCaminoPorProducto, [])
+})
+
+test('sumarEnCaminoDeOrdenes junta lo en camino de las requisiciones elegidas', () => {
+  const total = sumarEnCaminoDeOrdenes([
+    { enCaminoPorProducto: [{ productoId: 'prod-papel', cantidad: 4 }] },
+    {
+      enCaminoPorProducto: [
+        { productoId: 'prod-papel', cantidad: 2 },
+        { productoId: 'prod-jabon', cantidad: 3 },
+      ],
+    },
+    { enCaminoPorProducto: [] },
+  ])
+  assert.equal(total.get('prod-papel'), 6)
+  assert.equal(total.get('prod-jabon'), 3)
+  assert.equal(total.size, 2)
 })

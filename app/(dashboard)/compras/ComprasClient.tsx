@@ -32,7 +32,9 @@ import {
   construirItemsRecepcion,
   filtrarCompraSeleccionada,
   puedeEliminarOrdenCompra,
+  restantePorRecibir,
   resumenCarpetaCompras,
+  sumarEnCaminoDeOrdenes,
   type FaltantePorOrden,
   type GrupoCompraProveedor,
   type GrupoComprasPorRequisicion,
@@ -202,10 +204,19 @@ function PorOrdenCards({
             </div>
 
             {orden.faltantes.length === 0 ? (
-              <p className="mt-3 border-t border-gonper-border pt-3 text-[12.5px] text-gonper-success">
-                Sin faltantes: esta requisición se puede surtir completa con el
-                stock actual.
-              </p>
+              orden.enCaminoTotal > 0 ? (
+                <p className="mt-3 border-t border-gonper-border pt-3 text-[12.5px] text-gonper-warning">
+                  Sin faltantes por comprar: hay{' '}
+                  {numero.format(orden.enCaminoTotal)}{' '}
+                  {orden.enCaminoTotal === 1 ? 'artículo' : 'artículos'} en
+                  camino. Cuando lleguen, la requisición se podrá surtir.
+                </p>
+              ) : (
+                <p className="mt-3 border-t border-gonper-border pt-3 text-[12.5px] text-gonper-success">
+                  Sin faltantes: esta requisición se puede surtir completa con el
+                  stock actual.
+                </p>
+              )
             ) : (
               <>
                 <ul className="mt-3 space-y-2 border-t border-gonper-border pt-3">
@@ -219,6 +230,9 @@ function PorOrdenCards({
                         <span className="text-gonper-muted">
                           · Faltan {numero.format(item.faltante)}{' '}
                           {item.unidadMedida || ''}
+                          {item.enCamino > 0 && (
+                            <> · En camino {numero.format(item.enCamino)}</>
+                          )}
                         </span>
                       </span>
                       <span className="shrink-0 text-gonper-muted">
@@ -619,12 +633,6 @@ export default function ComprasClient({
       if (prev.includes(ordenId)) {
         return prev.filter((id) => id !== ordenId)
       }
-      if (prev.length >= 2) {
-        setErrorMsg(
-          'Solo puedes elegir hasta 2 requisiciones a la vez para no comprar de más.',
-        )
-        return prev
-      }
       return [...prev, ordenId]
     })
     // La selección cambia el faltante consolidado, así que se limpian
@@ -633,8 +641,10 @@ export default function ComprasClient({
   }
 
   // Fase 1 — El faltante consolidado se recalcula solo para las
-  // requisiciones seleccionadas (máx. 2). El stock se descuenta una sola
-  // vez por producto, no una vez por requisición.
+  // requisiciones seleccionadas (2 o más, sin tope). El stock se
+  // descuenta una sola vez por producto, no una vez por requisición,
+  // y también se descuenta lo que ya viene en camino vinculado a las
+  // elegidas, para no volver a comprar lo que ya se pidió.
   const faltantesAMostrar: Faltante[] = (() => {
     if (ordenesSeleccionadas.length === 0) return faltantes
     const seleccionadas = faltantesPorOrden.filter((orden) =>
@@ -645,6 +655,7 @@ export default function ComprasClient({
         .flatMap((orden) => orden.demanda)
         .map((d) => [d.productoId, d.enStock] as const),
     )
+    const enCaminoSeleccionado = sumarEnCaminoDeOrdenes(seleccionadas)
     const consolidado = consolidarFaltantesSeleccionados({
       ordenes: seleccionadas.map((orden) => ({
         items: orden.demanda.map((d) => ({
@@ -659,6 +670,7 @@ export default function ComprasClient({
           { id, nombre: '', sku: '', unidadMedida: null, stockActual },
         ]),
       ),
+      enCamino: enCaminoSeleccionado,
     })
     const porId = new Map(consolidado.map((f) => [f.productoId, f.faltante]))
     return faltantes
@@ -703,7 +715,7 @@ export default function ComprasClient({
   const [exportandoPdf, setExportandoPdf] = useState(false)
 
   // Exportar los faltantes a PDF: el mismo faltante consolidado que
-  // se ve en la vista General (respetando la selección de 1-2
+  // se ve en la vista General (respetando la selección de
   // requisiciones), con proveedor, precio y total estimado. La
   // librería se importa dentro del clic para no cargarla al abrir
   // Compras.
@@ -1157,7 +1169,14 @@ export default function ComprasClient({
     setErrorRecepcion('')
     const inicial: Record<string, number> = {}
     ;(orden.orden_compra_items || []).forEach((item) => {
-      inicial[item.id] = Number(item.cantidad_solicitada)
+      // Lo que falta por llegar, no el total pedido: antes se
+      // pre-llenaba la cantidad completa y al volver a recibir una
+      // orden parcial la RPC lo rechazaba con «supera lo
+      // solicitado» (la RPC acumula con tope y no duplica stock,
+      // auditada 2026-12-01), un error confuso para quien solo
+      // quería registrar lo que llegó. Con lo restante, el segundo
+      // recibo entra directo.
+      inicial[item.id] = restantePorRecibir(Number(item.cantidad_solicitada), Number(item.cantidad_recibida ?? 0))
     })
     setCantidadesRecibidas(inicial)
   }
@@ -1380,7 +1399,7 @@ export default function ComprasClient({
         <div key="sugerencias" ref={porRequisicionRef} className="mt-4 scroll-mt-4">
           {/* Fase 1 — General: faltante consolidado de todas las requisiciones.
               Por requisición: una card por requisición activa para elegir cuáles
-              surtir hoy (máx. 2 seleccionadas). */}
+              surtir hoy (las seleccionadas). */}
           {/* Vista General / Por requisición + exportar el faltante
               consolidado a PDF (el mismo que se ve en General).
               En teléfono van apilados (selector arriba, botón abajo):
@@ -1450,7 +1469,7 @@ export default function ComprasClient({
                 <span className="font-semibold">
                   {ordenesSeleccionadas.length === 1
                     ? '1 requisición seleccionada'
-                    : '2 requisiciones seleccionadas'}
+                    : `${ordenesSeleccionadas.length} requisiciones seleccionadas`}
                 </span>
                 . Cambia a la vista General para comprar solo eso.
               </p>
