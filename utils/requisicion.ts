@@ -95,175 +95,274 @@ function esTokenBasura(token: string) {
   return TOKEN_BASURA_FINAL.test(token) || TOKEN_MIXTO_BASURA.test(token)
 }
 
-function limpiarDescripcion(texto: string) {
-  let limpio = texto.replace(/\s+/g, ' ').trim()
+// Paso 1 de limpiarDescripcion: corta desde el primer número decimal
+// (ej. 614.00, 635.00) hacia adelante. Esto elimina precios, importes
+// y textos como "02 - Sí Objeto De Impuesto".
+export function cortarEnPrecio(texto: string): string {
+  return texto.split(/\s+\d+(?:[.,]\d{2,3})\b/)[0]
+}
 
-  // 1. Cortar desde el primer número decimal (ej. 614.00, 635.00) hacia adelante
-  // Esto elimina precios, importes y textos como "02 - Sí Objeto De Impuesto"
-  limpio = limpio.split(/\s+\d+(?:[.,]\d{2,3})\b/)[0]
+// Paso 2 de limpiarDescripcion: elimina basura adicional del SAT por
+// si acaso (el objeto de impuesto, el IVA y el IMPORTE que a veces
+// vienen pegados después de la descripción).
+export function quitarBasuraSat(texto: string): string {
+  return texto
+    .replace(/\b\d{2}\s*-\s*S[ií]\s*objeto\s*de\s*impuesto\b/gi, '')
+    .replace(/\bIVA\s*:.*$/gi, '')
+    .replace(/\bIMPORTE\b.*$/gi, '')
+}
 
-  // 2. Eliminar basura adicional del SAT por si acaso
-  limpio = limpio.replace(/\b\d{2}\s*-\s*S[ií]\s*objeto\s*de\s*impuesto\b/gi, '')
-  limpio = limpio.replace(/\bIVA\s*:.*$/gi, '')
-  limpio = limpio.replace(/\bIMPORTE\b.*$/gi, '')
+// Paso 3 de limpiarDescripcion: limpieza estándar de caracteres —
+// quita lo que encabeza sin ser letra, lo que no pertenece al nombre
+// y la puntuación que cuelga al final.
+export function limpiarCaracteres(texto: string): string {
+  return texto
+    .replace(/^[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+/u, '')
+    .replace(/[^\p{L}\p{N}\s/#,.+-]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[\s/#,.+-]+|[\s/#,.+-]+$/g, '')
+}
 
-  // 3. Limpieza estándar de caracteres
-  limpio = limpio.replace(/^[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+/u, '')
-  limpio = limpio.replace(/[^\p{L}\p{N}\s/#,.+-]/gu, '')
-  limpio = limpio.replace(/\s+/g, ' ').trim()
-  limpio = limpio.replace(/^[\s/#,.+-]+|[\s/#,.+-]+$/g, '')
-
-  // 4. Quitar los tokens basura del final y una letra suelta del inicio.
-  const tokens = limpio.split(' ').filter(Boolean)
-  while (tokens.length > 0 && esTokenBasura(tokens[tokens.length - 1])) {
-    tokens.pop()
+// Paso 4 de limpiarDescripcion: quita los tokens basura del final y
+// una letra suelta del inicio. No muta la entrada: trabaja sobre una
+// copia, como el bucle original sobre el arreglo local.
+export function quitarTokensBasuraFinal(tokens: string[]): string[] {
+  const limpios = [...tokens]
+  while (limpios.length > 0 && esTokenBasura(limpios[limpios.length - 1])) {
+    limpios.pop()
   }
-  while (tokens.length > 0 && /^[A-Za-zÁÉÍÓÚÜÑ]$/.test(tokens[0])) {
-    tokens.shift()
+  while (limpios.length > 0 && /^[A-Za-zÁÉÍÓÚÜÑ]$/.test(limpios[0])) {
+    limpios.shift()
   }
+  return limpios
+}
 
-  // 5. Quitar la cola de basura: el OCR a veces pega al final de la
-  // descripción restos de las columnas vecinas. Tres formas vistas en
-  // fotos reales:
-  //  - fragmentos cortos ("DES LO", restos de "DESCRIPCIÓN" o del pie);
-  //  - restos del precio/importe leídos como basura ("1840 Y Teno",
-  //    "— ¡18:43 AT": el importe 7,540.00 o 19,140.00 colado en la
-  //    línea, con un número de 4+ dígitos y fragmentos);
-  //  - puntos y letras sueltas del precio ("... Ta", "a e :").
-  // Un número suelto NO es basura por sí solo: los nombres reales
-  // llevan números ("400", "12/200", "20 LITROS", "C/9 KG"). Por eso
-  // la cola solo se quita con evidencia: 2+ fragmentos cortos, o un
-  // número de 4+ dígitos / puntuación junto con un fragmento, o un
-  // fragmento final de 2 letras. Un número de 2-3 dígitos solo se
-  // quita si no sigue a una palabra real del nombre ("JUMBO 400" se
-  // queda; "KGS. 38" se va porque 38 sigue a una unidad y es resto
-  // del precio 388.60). Se exige que queden 2+ tokens para no tocar
-  // nombres cortos ("TANQUE DE GAS").
-  const esUnidadConocida = (token: string) => {
-    const mayus = token.toUpperCase()
-    return (
-      (UNIDADES_COMUNES as readonly string[]).includes(mayus) ||
-      normalizarUnidad(mayus) !== mayus
-    )
-  }
-  // Palabra real del nombre: 3+ letras que no es una unidad conocida.
-  const esPalabraNombre = (token: string) =>
-    /^[A-Za-zÁÉÍÓÚÜÑ]{3,}$/.test(token) && !esUnidadConocida(token)
-  const esFragmentoCorto = (token: string) => {
-    if (!/^[A-Za-zÁÉÍÓÚÜÑ]{2,3}$/.test(token)) return false
-    // OJO: normalizarUnidad devuelve MAYÚSCULAS, así que la comparación
-    // debe hacerse en la misma caja: el OCR del teléfono devuelve la cola
-    // a veces en Title Case ("Des Lo") o minúsculas y la regla no la
-    // atrapaba — los tests solo alimentaban MAYÚSCULAS y pasaban.
-    return !esUnidadConocida(token.toUpperCase())
-  }
-  // Fragmento de 4 letras ("TENO", "BAÑOS"): solo cuenta como cola
-  // cuando hay evidencia fuerte; solo no se toca ("PINO AZUL" es un
-  // nombre real). Las unidades de 4 letras ("CAJA", "KILO") no son
-  // fragmentos.
-  const esFragmentoCuatro = (token: string) => {
-    if (!/^[A-Za-zÁÉÍÓÚÜÑ]{4}$/.test(token)) return false
-    return !esUnidadConocida(token.toUpperCase())
-  }
-  const esEntero = (token: string) => /^\d+$/.test(token)
-  const esPuntuacionSola = (token: string) => /^[^\p{L}\p{N}]+$/u.test(token)
+// Palabras reales de 2 letras: un nombre sí puede terminar en una
+// de estas (aunque en este catálogo no se ha visto), así que nunca
+// se quitan; la basura del OCR ("AE", "BS", "TA", "CA") nunca es
+// una de estas.
+const PALABRAS_CORTAS_REALES = new Set([
+  'DE', 'EN', 'EL', 'LA', 'UN', 'ES', 'SE', 'SU', 'AL',
+  'MI', 'TU', 'SI', 'NO', 'YA', 'ME', 'TE', 'LE', 'LO',
+])
 
-  let cola = 0
-  let fragmentosCortos = 0
-  let fragmentos = 0
-  let evidenciaFuerte = false
+// Clasificadores de la cola de basura del paso 5 de
+// limpiarDescripcion (antes closures dentro de la función).
+export function esUnidadConocida(token: string): boolean {
+  const mayus = token.toUpperCase()
+  return (
+    (UNIDADES_COMUNES as readonly string[]).includes(mayus) ||
+    normalizarUnidad(mayus) !== mayus
+  )
+}
+
+// Palabra real del nombre: 3+ letras que no es una unidad conocida.
+export function esPalabraNombre(token: string): boolean {
+  return /^[A-Za-zÁÉÍÓÚÜÑ]{3,}$/.test(token) && !esUnidadConocida(token)
+}
+
+// Fragmento de N letras que no es una unidad conocida ("DES", "LO",
+// "TENO", "BAÑOS"): resto de la columna vecina que el OCR pegó al
+// final del nombre.
+function esFragmentoDeLongitud(token: string, forma: RegExp): boolean {
+  if (!forma.test(token)) return false
+  // OJO: normalizarUnidad devuelve MAYÚSCULAS, así que la comparación
+  // debe hacerse en la misma caja: el OCR del teléfono devuelve la cola
+  // a veces en Title Case ("Des Lo") o minúsculas y la regla no la
+  // atrapaba — los tests solo alimentaban MAYÚSCULAS y pasaban.
+  return !esUnidadConocida(token.toUpperCase())
+}
+
+export function esFragmentoCorto(token: string): boolean {
+  return esFragmentoDeLongitud(token, /^[A-Za-zÁÉÍÓÚÜÑ]{2,3}$/)
+}
+
+// Fragmento de 4 letras ("TENO", "BAÑOS"): solo cuenta como cola
+// cuando hay evidencia fuerte; solo no se toca ("PINO AZUL" es un
+// nombre real). Las unidades de 4 letras ("CAJA", "KILO") no son
+// fragmentos.
+export function esFragmentoCuatro(token: string): boolean {
+  return esFragmentoDeLongitud(token, /^[A-Za-zÁÉÍÓÚÜÑ]{4}$/)
+}
+
+export function esEntero(token: string): boolean {
+  return /^\d+$/.test(token)
+}
+
+export function esPuntuacionSola(token: string): boolean {
+  return /^[^\p{L}\p{N}]+$/u.test(token)
+}
+
+function esPalabraRealCorta(token: string): boolean {
+  return PALABRAS_CORTAS_REALES.has(token.toUpperCase())
+}
+
+export type TipoTokenCola =
+  | 'corto'
+  | 'cuatro'
+  | 'enteroFuerte'
+  | 'entero'
+  | 'letra'
+  | 'puntuacion'
+  | 'fin'
+
+// El entero de la cola: un número de 4+ dígitos siempre es resto de
+// precio. Uno de 2-3 dígitos solo sigue en la cola si NO sigue a una
+// palabra real del nombre (es medida del producto: "JUMBO 400"); si
+// sigue a una unidad, un fragmento o un número, es resto del precio.
+export function tipoEnteroCola(token: string, anterior: string | undefined): TipoTokenCola {
+  if (token.length >= 4) return 'enteroFuerte'
+  if (anterior !== undefined && esPalabraNombre(anterior)) return 'fin'
+  return 'entero'
+}
+
+export function tipoTokenCola(token: string, anterior: string | undefined): TipoTokenCola {
+  if (esFragmentoCorto(token)) return 'corto'
+  if (esFragmentoCuatro(token)) return 'cuatro'
+  if (esEntero(token)) return tipoEnteroCola(token, anterior)
+  if (/^[A-Za-zÁÉÍÓÚÜÑ]$/.test(token)) return 'letra'
+  if (esPuntuacionSola(token)) return 'puntuacion'
+  return 'fin'
+}
+
+export type MedidaCola = {
+  cola: number
+  fragmentosCortos: number
+  fragmentos: number
+  evidenciaFuerte: boolean
+}
+
+// Mide la cola de basura desde el final: cuántos tokens, cuántos
+// fragmentos cortos, cuántos fragmentos y si hay evidencia fuerte
+// (número de 4+ dígitos o puntuación sola).
+export function medirColaBasura(tokens: string[]): MedidaCola {
+  const medida: MedidaCola = { cola: 0, fragmentosCortos: 0, fragmentos: 0, evidenciaFuerte: false }
   for (let i = tokens.length - 1; i >= 0; i--) {
-    const token = tokens[i]
-    if (esFragmentoCorto(token)) {
-      cola++
-      fragmentosCortos++
-      fragmentos++
-    } else if (esFragmentoCuatro(token)) {
-      cola++
-      fragmentos++
-    } else if (esEntero(token)) {
-      // Un número de 4+ dígitos siempre es resto de precio. Uno de
-      // 2-3 dígitos solo sigue en la cola si NO sigue a una palabra
-      // real del nombre (es medida del producto: "JUMBO 400"); si
-      // sigue a una unidad, un fragmento o un número, es resto del
-      // precio.
-      if (token.length >= 4) {
-        cola++
-        evidenciaFuerte = true
-      } else {
-        const anterior = tokens[i - 1]
-        if (anterior !== undefined && esPalabraNombre(anterior)) break
-        cola++
-      }
-    } else if (/^[A-Za-zÁÉÍÓÚÜÑ]$/.test(token)) {
-      cola++
-    } else if (esPuntuacionSola(token)) {
-      cola++
-      evidenciaFuerte = true
-    } else {
-      break
+    const tipo = tipoTokenCola(tokens[i], tokens[i - 1])
+    if (tipo === 'fin') break
+    medida.cola++
+    if (tipo === 'corto') {
+      medida.fragmentosCortos++
+      medida.fragmentos++
+    } else if (tipo === 'cuatro') {
+      medida.fragmentos++
+    } else if (tipo === 'enteroFuerte' || tipo === 'puntuacion') {
+      medida.evidenciaFuerte = true
     }
   }
+  return medida
+}
 
+// Fragmento final de 2 letras ("BS", "TA", "CA"): un nombre real no
+// termina en una palabra de 2 letras que no sea medida (las medidas
+// de 2 letras como "KG" están protegidas como unidades).
+function esFragmentoDosLetrasFinal(tokens: string[]): boolean {
   const ultimoToken = tokens[tokens.length - 1]
-  const tokenAntesDeCola = cola > 0 ? tokens[tokens.length - cola - 1] : undefined
-  // Fragmento final de 2 letras ("BS", "TA", "CA"): un nombre real no
-  // termina en una palabra de 2 letras que no sea medida (las medidas
-  // de 2 letras como "KG" están protegidas como unidades). Se quita si
-  // la cola trae una letra suelta ("E CA"), si es el único token de
-  // la cola y sigue a una palabra real ("CEPILLO IXTLE BS"), o si
-  // sigue a una unidad ("CLORO DE 20 LITROS Ae", requisición 20345:
-  // el "Ae" es resto de la columna del precio, no parte del nombre).
-  // No se quita si sigue a un número ("500 ML" se queda: ML sigue a
-  // 500) ni si es una palabra real de 2 letras.
-  const esFragmentoDosLetras =
+  return (
     ultimoToken !== undefined &&
     /^[A-Za-zÁÉÍÓÚÜÑ]{2}$/.test(ultimoToken) &&
     esFragmentoCorto(ultimoToken)
-  const colaTieneLetraSuelta = tokens
+  )
+}
+
+function colaTieneLetraSuelta(tokens: string[], cola: number): boolean {
+  return tokens
     .slice(tokens.length - cola)
     .some((token) => /^[A-Za-zÁÉÍÓÚÜÑ]$/.test(token))
-  // Palabras reales de 2 letras: un nombre sí puede terminar en una
-  // de estas (aunque en este catálogo no se ha visto), así que nunca
-  // se quitan; la basura del OCR ("AE", "BS", "TA", "CA") nunca es
-  // una de estas.
-  const PALABRAS_CORTAS_REALES = new Set([
-    'DE', 'EN', 'EL', 'LA', 'UN', 'ES', 'SE', 'SU', 'AL',
-    'MI', 'TU', 'SI', 'NO', 'YA', 'ME', 'TE', 'LE', 'LO',
-  ])
-  const esPalabraRealCorta = (token: string) =>
-    PALABRAS_CORTAS_REALES.has(token.toUpperCase())
-  const quitarPorFragmentoDosLetras =
-    esFragmentoDosLetras &&
-    (colaTieneLetraSuelta ||
-      (cola === 1 &&
-        tokenAntesDeCola !== undefined &&
-        esPalabraNombre(tokenAntesDeCola)) ||
-      (cola === 1 &&
-        tokenAntesDeCola !== undefined &&
-        ultimoToken !== undefined &&
-        esUnidadConocida(tokenAntesDeCola) &&
-        !esPalabraRealCorta(ultimoToken)))
-  // Un número suelto al final de la cola solo se quita si no sigue a
-  // una palabra real del nombre ("KGS. 38" se va; "JUMBO 400" se queda).
-  const quitarPorEnteroSuelto =
+}
+
+// Fragmento de 2 letras que sigue a una palabra real del nombre
+// ("CEPILLO IXTLE BS").
+function dosLetrasTrasPalabra(tokens: string[], cola: number): boolean {
+  const tokenAntesDeCola = tokens[tokens.length - cola - 1]
+  return (
     cola === 1 &&
+    tokenAntesDeCola !== undefined &&
+    esPalabraNombre(tokenAntesDeCola)
+  )
+}
+
+// Fragmento de 2 letras que sigue a una unidad ("CLORO DE 20 LITROS
+// Ae", requisición 20345: el "Ae" es resto de la columna del precio,
+// no parte del nombre). No se quita si es una palabra real de 2
+// letras.
+function dosLetrasTrasUnidad(tokens: string[], cola: number): boolean {
+  const tokenAntesDeCola = tokens[tokens.length - cola - 1]
+  const ultimoToken = tokens[tokens.length - 1]
+  return (
+    cola === 1 &&
+    tokenAntesDeCola !== undefined &&
+    ultimoToken !== undefined &&
+    esUnidadConocida(tokenAntesDeCola) &&
+    !esPalabraRealCorta(ultimoToken)
+  )
+}
+
+// La cola se quita por el fragmento de 2 letras si la cola trae una
+// letra suelta ("E CA"), si es el único token de la cola y sigue a
+// una palabra real ("CEPILLO IXTLE BS"), o si sigue a una unidad
+// ("CLORO DE 20 LITROS Ae"). No se quita si sigue a un número
+// ("500 ML" se queda: ML sigue a 500) ni si es una palabra real de
+// 2 letras.
+export function quitarPorDosLetras(tokens: string[], medida: MedidaCola): boolean {
+  if (!esFragmentoDosLetrasFinal(tokens)) return false
+  if (colaTieneLetraSuelta(tokens, medida.cola)) return true
+  return (
+    dosLetrasTrasPalabra(tokens, medida.cola) ||
+    dosLetrasTrasUnidad(tokens, medida.cola)
+  )
+}
+
+// Un número suelto al final de la cola solo se quita si no sigue a
+// una palabra real del nombre ("KGS. 38" se va; "JUMBO 400" se queda).
+export function quitarPorEnteroSuelto(tokens: string[], medida: MedidaCola): boolean {
+  const ultimoToken = tokens[tokens.length - 1]
+  const tokenAntesDeCola = tokens[tokens.length - medida.cola - 1]
+  return (
+    medida.cola === 1 &&
     ultimoToken !== undefined &&
     esEntero(ultimoToken) &&
     !(tokenAntesDeCola !== undefined && esPalabraNombre(tokenAntesDeCola))
+  )
+}
 
-  if (
-    tokens.length - cola >= 2 &&
-    (fragmentosCortos >= 2 ||
-      quitarPorFragmentoDosLetras ||
-      (evidenciaFuerte && fragmentos >= 1) ||
-      quitarPorEnteroSuelto)
-  ) {
-    tokens.length -= cola
-  }
+// La cola solo se quita con evidencia: 2+ fragmentos cortos, o un
+// fragmento de 2 letras con respaldo, o evidencia fuerte con un
+// fragmento, o un entero suelto. Se exige que queden 2+ tokens para
+// no tocar nombres cortos ("TANQUE DE GAS").
+export function decidirQuitarCola(tokens: string[], medida: MedidaCola): boolean {
+  if (tokens.length - medida.cola < 2) return false
+  if (medida.fragmentosCortos >= 2) return true
+  if (quitarPorDosLetras(tokens, medida)) return true
+  if (medida.evidenciaFuerte && medida.fragmentos >= 1) return true
+  return quitarPorEnteroSuelto(tokens, medida)
+}
+
+// Paso 5 de limpiarDescripcion: quita la cola de basura que el OCR
+// pega al final de la descripción (restos de las columnas vecinas).
+// No muta la entrada: devuelve los tokens sin la cola, o los mismos
+// si no hay evidencia para quitarla.
+export function quitarColaOcr(tokens: string[]): string[] {
+  const medida = medirColaBasura(tokens)
+  if (!decidirQuitarCola(tokens, medida)) return tokens
+  return tokens.slice(0, tokens.length - medida.cola)
+}
+
+function limpiarDescripcion(texto: string) {
+  let limpio = texto.replace(/\s+/g, ' ').trim()
+
+  limpio = limpiarCaracteres(quitarBasuraSat(cortarEnPrecio(limpio)))
+
+  // 4. Quitar los tokens basura del final y una letra suelta del inicio.
+  const tokens = quitarTokensBasuraFinal(limpio.split(' ').filter(Boolean))
+
+  // 5. Quitar la cola de basura (ver quitarColaOcr): el OCR a veces
+  // pega al final de la descripción restos de las columnas vecinas.
+  const sinCola = quitarColaOcr(tokens)
   // Al quitar la cola puede quedar puntuación colgando ("KGS." de
   // "KGS. 38"); se limpia el final como en el paso 3.
-  limpio = tokens.join(' ').replace(/[\s/#,.+-]+$/g, '')
+  limpio = sinCola.join(' ').replace(/[\s/#,.+-]+$/g, '')
 
   return limpio.toUpperCase()
 }
@@ -312,39 +411,72 @@ const ES_SOLO_NUMERO = /^\d+(?:[.,]\d+)?$/
 const ES_UNIDAD_SAT = /^[A-Z0-9]+\s*-\s*[A-Za-z]+$/
 const ES_CODIGO_DESC_SAT = /^\d{3,8}\s*-\s*(.+)$/
 
+// Fila SAT partida en tres líneas: número solo, unidad SAT y código
+// con descripción ("15280", "H87 - PIEZA", "13747 - PAPEL...").
+export function uneTresLineas(linea: string, siguiente: string | undefined, subsiguiente: string | undefined): boolean {
+  return (
+    ES_SOLO_NUMERO.test(linea) &&
+    siguiente !== undefined &&
+    ES_UNIDAD_SAT.test(siguiente) &&
+    subsiguiente !== undefined &&
+    ES_CODIGO_DESC_SAT.test(subsiguiente)
+  )
+}
+
+// Código solo seguido de una línea que empieza con cantidad
+// ("13747", "3.00 CAJAS...").
+export function uneCodigoConCantidad(linea: string, siguiente: string | undefined): boolean {
+  return (
+    siguiente !== undefined &&
+    SOLO_CODIGO.test(linea) &&
+    !SOLO_CODIGO.test(siguiente) &&
+    EMPIEZA_CON_CANTIDAD.test(siguiente)
+  )
+}
+
+// Dos líneas son una sola fila partida por el OCR cuando la primera
+// es código solo + cantidad, código + cantidad, código + cantidad +
+// unidad, o la fila SAT en tres líneas.
+export function debeUnirse(linea: string, siguiente: string | undefined, subsiguiente: string | undefined): boolean {
+  if (siguiente === undefined) return false
+  if (uneTresLineas(linea, siguiente, subsiguiente)) return true
+  if (uneCodigoConCantidad(linea, siguiente)) return true
+  if (CODIGO_Y_CANTIDAD.test(linea)) return true
+  if (COLA_DE_UNIDAD.test(linea)) return true
+  return ES_SOLO_NUMERO.test(linea) && ES_UNIDAD_SAT.test(siguiente)
+}
+
+// Una pasada de unión sobre las líneas: junta cada par que
+// debeUnirse y dice si cambió algo (el bucle de 3 pasadas repite
+// hasta que ya no hay nada que juntar).
+export function unirUnaPasada(lineas: string[]): { unidas: string[]; huboCambio: boolean } {
+  const unidas: string[] = []
+  let huboCambio = false
+  for (let i = 0; i < lineas.length; i++) {
+    const linea = lineas[i]
+    const siguiente = lineas[i + 1]
+    const subsiguiente = lineas[i + 2]
+
+    if (debeUnirse(linea, siguiente, subsiguiente)) {
+      if (uneTresLineas(linea, siguiente, subsiguiente)) {
+        unidas.push(`${linea} ${siguiente} ${subsiguiente}`)
+        i += 2
+      } else {
+        unidas.push(`${linea} ${siguiente}`)
+        i++
+      }
+      huboCambio = true
+    } else {
+      unidas.push(linea)
+    }
+  }
+  return { unidas, huboCambio }
+}
+
 function unirLineasPartidas(lineas: string[]) {
   let actual = lineas
   for (let pasada = 0; pasada < 3; pasada++) {
-    const unidas: string[] = []
-    let huboCambio = false
-    for (let i = 0; i < actual.length; i++) {
-      const linea = actual[i]
-      const siguiente = actual[i + 1]
-      const subsiguiente = actual[i + 2]
-
-      const seParte =
-        !!siguiente &&
-        (
-          (SOLO_CODIGO.test(linea) && !SOLO_CODIGO.test(siguiente) && EMPIEZA_CON_CANTIDAD.test(siguiente)) ||
-          CODIGO_Y_CANTIDAD.test(linea) ||
-          COLA_DE_UNIDAD.test(linea) ||
-          (ES_SOLO_NUMERO.test(linea) && ES_UNIDAD_SAT.test(siguiente) && subsiguiente && ES_CODIGO_DESC_SAT.test(subsiguiente)) ||
-          (ES_SOLO_NUMERO.test(linea) && ES_UNIDAD_SAT.test(siguiente))
-        )
-
-      if (seParte) {
-        if (ES_SOLO_NUMERO.test(linea) && ES_UNIDAD_SAT.test(siguiente) && subsiguiente && ES_CODIGO_DESC_SAT.test(subsiguiente)) {
-          unidas.push(`${linea} ${siguiente} ${subsiguiente}`)
-          i += 2
-        } else {
-          unidas.push(`${linea} ${siguiente}`)
-          i++
-        }
-        huboCambio = true
-      } else {
-        unidas.push(linea)
-      }
-    }
+    const { unidas, huboCambio } = unirUnaPasada(actual)
     actual = unidas
     if (!huboCambio) break
   }
@@ -364,29 +496,34 @@ const RE_FIN_BLOQUE = /\b(SUBTOTAL|TOTAL|IVA|FIRMA|OBSERVACIONES|CONDICIONES)\b/
 const RE_SOLO_CODIGOS = /^\d{3,8}(?:\s+\d{3,8})*$/
 const RE_CANTIDAD_UNIDAD = new RegExp(`(\\d+(?:[.,:]\\d{1,3})?)\\s*((?:${UNIDADES})[.,]?)(?=\\s|$)`, 'gi')
 
-function parsearBloquesColumnas(lineas: string[]): { items: ItemRequisicion[], consumidas: Set<number> } {
-  const sinResultado = { items: [], consumidas: new Set<number>() }
-  const indiceEncabezado = lineas.findIndex((linea) => RE_ENCABEZADO_COLUMNAS.test(quitarAcentos(linea)))
-  if (indiceEncabezado < 0) return sinResultado
-
+// Las líneas de solo códigos tras el encabezado de columnas
+// ("ART0001 ART0002", "ART0003"...).
+export function extraerCodigosBloque(lineas: string[], desde: number): { codigos: string[]; indices: number[]; siguiente: number } {
   const codigos: string[] = []
-  const indicesCodigos: number[] = []
-  let indice = indiceEncabezado + 1
-
+  const indices: number[] = []
+  let indice = desde
   while (indice < lineas.length) {
     const linea = lineas[indice].trim()
     if (!RE_SOLO_CODIGOS.test(linea)) break
     codigos.push(...linea.split(/\s+/))
-    indicesCodigos.push(indice)
+    indices.push(indice)
     indice++
   }
+  return { codigos, indices, siguiente: indice }
+}
 
-  if (codigos.length === 0) return sinResultado
-
+// Las líneas de cantidad+unidad tras los códigos, hasta el máximo
+// de códigos ("10 PIEZA 5 CAJA", "3 LITRO"...). Las cantidades en
+// cero o no finitas se descartan.
+export function extraerCantidadesBloque(
+  lineas: string[],
+  desde: number,
+  maximo: number,
+): { cantidades: { cantidad: number; unidad: string }[]; indices: number[]; siguiente: number } {
   const cantidades: { cantidad: number; unidad: string }[] = []
-  const indicesCantidades: number[] = []
-
-  while (indice < lineas.length && cantidades.length < codigos.length) {
+  const indices: number[] = []
+  let indice = desde
+  while (indice < lineas.length && cantidades.length < maximo) {
     const linea = lineas[indice].trim()
     const coincidencias = [...linea.matchAll(RE_CANTIDAD_UNIDAD)]
     if (coincidencias.length === 0) break
@@ -397,16 +534,25 @@ function parsearBloquesColumnas(lineas: string[]): { items: ItemRequisicion[], c
         cantidades.push({ cantidad, unidad: normalizarUnidad(coincidencia[2]) })
       }
     }
-    indicesCantidades.push(indice)
+    indices.push(indice)
     indice++
   }
+  return { cantidades, indices, siguiente: indice }
+}
 
-  if (cantidades.length !== codigos.length) return sinResultado
-
+// Las líneas de descripción tras las cantidades, hasta el máximo de
+// códigos. Se corta en un nuevo encabezado o en el fin del bloque
+// ("TOTAL..."), y las líneas de menos de 3 letras se saltan sin
+// contar.
+export function extraerDescripcionesBloque(
+  lineas: string[],
+  desde: number,
+  maximo: number,
+): { descripciones: string[]; indices: number[]; siguiente: number } {
   const descripciones: string[] = []
-  const indicesDescripciones: number[] = []
-
-  while (indice < lineas.length && descripciones.length < codigos.length) {
+  const indices: number[] = []
+  let indice = desde
+  while (indice < lineas.length && descripciones.length < maximo) {
     const linea = lineas[indice].trim()
     if (RE_ENCABEZADO_COLUMNAS.test(quitarAcentos(linea))) break
     if (RE_FIN_BLOQUE.test(quitarAcentos(linea))) break
@@ -414,23 +560,47 @@ function parsearBloquesColumnas(lineas: string[]): { items: ItemRequisicion[], c
     const descripcion = limpiarDescripcion(linea)
     if (descripcion.length >= 3) {
       descripciones.push(descripcion)
-      indicesDescripciones.push(indice)
+      indices.push(indice)
     }
     indice++
   }
+  return { descripciones, indices, siguiente: indice }
+}
 
+// Arma los ítems del bloque: código, cantidad y unidad por posición,
+// quitando la unidad que se coló al inicio de la descripción.
+export function armarItemsBloque(
+  codigos: string[],
+  cantidades: { cantidad: number; unidad: string }[],
+  descripciones: string[],
+): ItemRequisicion[] {
+  return codigos.map((codigo, posicion) => {
+    const ajuste = separarUnidadAlInicio(descripciones[posicion], cantidades[posicion].unidad)
+    return {
+      codigo_pdf: codigo,
+      cantidad: cantidades[posicion].cantidad,
+      unidad: ajuste.unidad,
+      descripcion_pdf: ajuste.descripcion,
+    }
+  })
+}
+
+function parsearBloquesColumnas(lineas: string[]): { items: ItemRequisicion[], consumidas: Set<number> } {
+  const sinResultado = { items: [], consumidas: new Set<number>() }
+  const indiceEncabezado = lineas.findIndex((linea) => RE_ENCABEZADO_COLUMNAS.test(quitarAcentos(linea)))
+  if (indiceEncabezado < 0) return sinResultado
+
+  const { codigos, indices: indicesCodigos, siguiente: trasCodigos } = extraerCodigosBloque(lineas, indiceEncabezado + 1)
+  if (codigos.length === 0) return sinResultado
+
+  const { cantidades, indices: indicesCantidades, siguiente: trasCantidades } = extraerCantidadesBloque(lineas, trasCodigos, codigos.length)
+  if (cantidades.length !== codigos.length) return sinResultado
+
+  const { descripciones, indices: indicesDescripciones } = extraerDescripcionesBloque(lineas, trasCantidades, codigos.length)
   if (descripciones.length !== codigos.length) return sinResultado
 
   return {
-    items: codigos.map((codigo, posicion) => {
-      const ajuste = separarUnidadAlInicio(descripciones[posicion], cantidades[posicion].unidad)
-      return {
-        codigo_pdf: codigo,
-        cantidad: cantidades[posicion].cantidad,
-        unidad: ajuste.unidad,
-        descripcion_pdf: ajuste.descripcion,
-      }
-    }),
+    items: armarItemsBloque(codigos, cantidades, descripciones),
     consumidas: new Set([...indicesCodigos, ...indicesCantidades, ...indicesDescripciones]),
   }
 }
@@ -510,76 +680,82 @@ const CINCO_COMO_S = /^S[a-záéíóúüñ]{3,}$/
 // cantidad se lee como ½ (es el único caso en que la cantidad se
 // pierde del todo). Solo se usa en la ruta de la carta; la tabla y
 // la factura no pasan por aquí.
-function normalizarLineaCarta(linea: string): string {
-  let texto = linea.trim()
-  if (!texto) return texto
-
-  // 1. Marca de viñeta → "•". La "e" solo es marca cuando lo que sigue
-  // es una cantidad, una unidad conocida, el 5 leído como S pegada a
-  // la palabra ("e Scepillos...") o el ½ leído como una "Y" suelta
-  // antes de la unidad ("e Y bulto..."): una línea que empiece por
-  // una palabra con "e" ("Escobas de espiga...") no se toca.
+// Paso 1 de normalizarLineaCarta: la marca de viñeta → "•". La "e"
+// solo es marca cuando lo que sigue es una cantidad, una unidad
+// conocida, el 5 leído como S pegada a la palabra ("e Scepillos...")
+// o el ½ leído como una "Y" suelta antes de la unidad ("e Y
+// bulto..."): una línea que empiece por una palabra con "e"
+// ("Escobas de espiga...") no se toca.
+export function normalizarMarcaVineta(texto: string): string {
   const marca = texto.match(/^[•\-\*·▪◦–—+]\s*/)
   if (marca) {
-    texto = `• ${texto.slice(marca[0].length)}`.trimEnd()
-  } else {
-    const conE = texto.match(/^e\s+(.+)$/i)
-    if (conE) {
-      const siguiente = conE[1]
-      const tokensSiguiente = siguiente.split(/\s+/)
-      const primerToken = tokensSiguiente[0] ?? ''
-      const segundoToken = tokensSiguiente[1] ?? ''
-      if (
-        /^(?:\d|[½¼¾⅓⅔⅛⅜⅝⅞])/.test(primerToken) ||
-        esUnidadCarta(primerToken) ||
-        CINCO_COMO_S.test(primerToken) ||
-        (/^y$/i.test(primerToken) && esUnidadCarta(segundoToken))
-      ) {
-        texto = `• ${siguiente}`
-      }
-    } else {
-      // "e2porrones..." o "eScepillos...": la "e" pegada a la cantidad.
-      const pegada = texto.match(/^e(.+)$/i)
-      if (pegada) {
-        const restoPegado = pegada[1]
-        if (/^\d/.test(restoPegado)) {
-          texto = `• ${restoPegado}`
-        } else if (CINCO_COMO_S.test(restoPegado.split(/\s+/)[0] ?? '')) {
-          texto = `• 5 ${restoPegado.slice(1)}`
-        }
-      }
-    }
+    return `• ${texto.slice(marca[0].length)}`.trimEnd()
   }
-
-  // 2. Resto después de la marca (o la línea entera si no hay marca).
-  const conMarca = texto.match(/^•\s*(.*)$/)
-  const resto = conMarca ? conMarca[1] : texto
-  const prefijo = conMarca ? '• ' : ''
-
-  // 2.5. Artefactos del 5 y del ½ en el primer token tras la viñeta:
-  // "Scepillos" (el 5 leído como S pegada a la palabra) y "Y" suelta
-  // (el ½ leído como una letra) antes de una unidad. Solo con marca
-  // de viñeta: sin ella, una línea que empiece por una palabra con S
-  // ("Saludos", "Sin otro particular") no se toca. El falso positivo
-  // que queda: una viñeta sin cantidad que empiece por una palabra
-  // real con S ("Sosa cáustica") se leería como "5 osa cáustica" —
-  // se corrige en el modal, y sin esta regla esa línea se perdía
-  // entera.
-  if (prefijo) {
-    const tokensResto = resto.split(/\s+/).filter(Boolean)
-    const primerResto = tokensResto[0] ?? ''
-    if (CINCO_COMO_S.test(primerResto)) {
-      return `${prefijo}5 ${resto.slice(1)}`
-    }
-    const segundoResto = tokensResto[1] ?? ''
-    if (/^y$/i.test(primerResto) && esUnidadCarta(segundoResto)) {
-      return `${prefijo}½ ${resto.slice(primerResto.length).trimStart()}`
-    }
+  const conE = texto.match(/^e\s+(.+)$/i)
+  if (conE) {
+    return marcaConE(conE[1]) ? `• ${conE[1]}` : texto
   }
+  const pegada = texto.match(/^e(.+)$/i)
+  if (pegada) {
+    return marcaPegadaE(pegada[1]) ?? texto
+  }
+  return texto
+}
 
-  // 3. "Yabulto" / "Ysbulto" / "%bulto": el ½ pegado a la unidad.
-  // El resto del token debe ser una unidad de 2+ letras: "Ya" + "m"
-  // (METRO) no basta, que "Yam..." no es un artefacto.
+// Lo que sigue a la "e" es marca de viñeta cuando es cantidad,
+// unidad conocida, el 5 como S pegada, o una "Y" suelta antes de
+// una unidad.
+function marcaConE(siguiente: string): boolean {
+  const tokensSiguiente = siguiente.split(/\s+/)
+  const primerToken = tokensSiguiente[0] ?? ''
+  const segundoToken = tokensSiguiente[1] ?? ''
+  return (
+    /^(?:\d|[½¼¾⅓⅔⅛⅜⅝⅞])/.test(primerToken) ||
+    esUnidadCarta(primerToken) ||
+    CINCO_COMO_S.test(primerToken) ||
+    (/^y$/i.test(primerToken) && esUnidadCarta(segundoToken))
+  )
+}
+
+// "e2porrones..." o "eScepillos...": la "e" pegada a la cantidad.
+function marcaPegadaE(restoPegado: string): string | null {
+  if (/^\d/.test(restoPegado)) {
+    return `• ${restoPegado}`
+  }
+  if (CINCO_COMO_S.test(restoPegado.split(/\s+/)[0] ?? '')) {
+    return `• 5 ${restoPegado.slice(1)}`
+  }
+  return null
+}
+
+// Paso 2.5 de normalizarLineaCarta: artefactos del 5 y del ½ en el
+// primer token tras la viñeta: "Scepillos" (el 5 leído como S pegada
+// a la palabra) y "Y" suelta (el ½ leído como una letra) antes de una
+// unidad. Solo con marca de viñeta: sin ella, una línea que empiece
+// por una palabra con S ("Saludos", "Sin otro particular") no se
+// toca. El falso positivo que queda: una viñeta sin cantidad que
+// empiece por una palabra real con S ("Sosa cáustica") se leería
+// como "5 osa cáustica" — se corrige en el modal, y sin esta regla
+// esa línea se perdía entera.
+export function repararArtefactosCantidad(resto: string, prefijo: string): string | null {
+  if (!prefijo) return null
+  const tokensResto = resto.split(/\s+/).filter(Boolean)
+  const primerResto = tokensResto[0] ?? ''
+  if (CINCO_COMO_S.test(primerResto)) {
+    return `${prefijo}5 ${resto.slice(1)}`
+  }
+  const segundoResto = tokensResto[1] ?? ''
+  if (/^y$/i.test(primerResto) && esUnidadCarta(segundoResto)) {
+    return `${prefijo}½ ${resto.slice(primerResto.length).trimStart()}`
+  }
+  return null
+}
+
+// Paso 3 de normalizarLineaCarta: "Yabulto" / "Ysbulto" / "%bulto":
+// el ½ pegado a la unidad. El resto del token debe ser una unidad de
+// 2+ letras: "Ya" + "m" (METRO) no basta, que "Yam..." no es un
+// artefacto.
+export function repararMedioPegado(resto: string, prefijo: string): string | null {
   const tokens = resto.split(/\s+/).filter(Boolean)
   const primer = tokens[0] ?? ''
   const artefacto = primer.match(/^(ya|ys|%)(.+)$/i)
@@ -589,9 +765,15 @@ function normalizarLineaCarta(linea: string): string {
       return `${prefijo}½ ${restoToken}${resto.slice(primer.length)}`
     }
   }
+  return null
+}
 
-  // 4. Sin cantidad y empieza por unidad conocida ("bulto de bolsas
-  // negras medianas"): es el ½ que el OCR se comió.
+// Paso 4 de normalizarLineaCarta: sin cantidad y empieza por unidad
+// conocida ("bulto de bolsas negras medianas"): es el ½ que el OCR
+// se comió.
+export function completarCantidadPerdida(resto: string, prefijo: string): string | null {
+  const tokens = resto.split(/\s+/).filter(Boolean)
+  const primer = tokens[0] ?? ''
   if (
     primer &&
     !/^(?:\d|[½¼¾⅓⅔⅛⅜⅝⅞])/.test(primer) &&
@@ -599,8 +781,30 @@ function normalizarLineaCarta(linea: string): string {
   ) {
     return `${prefijo}½ ${resto}`
   }
+  return null
+}
 
-  return texto
+function normalizarLineaCarta(linea: string): string {
+  let texto = linea.trim()
+  if (!texto) return texto
+
+  // 1. La marca de viñeta ("•", "-", "*", la "e" del sobre, el 5 que
+  // el OCR lee como S...) se unifica a "•".
+  texto = normalizarMarcaVineta(texto)
+
+  // 2. Resto después de la marca (o la línea entera si no hay marca).
+  const conMarca = texto.match(/^•\s*(.*)$/)
+  const resto = conMarca ? conMarca[1] : texto
+  const prefijo = conMarca ? '• ' : ''
+
+  // 2.5. Artefactos del 5 y del ½. 3. El medio pegado a la unidad.
+  // 4. Sin cantidad y empieza por unidad conocida.
+  return (
+    repararArtefactosCantidad(resto, prefijo) ??
+    repararMedioPegado(resto, prefijo) ??
+    completarCantidadPerdida(resto, prefijo) ??
+    texto
+  )
 }
 
 function parsearLineaVineta(linea: string): ItemRequisicion | null {
@@ -700,6 +904,35 @@ function partirLineasDobles(lineas: string[]): string[] {
 }
 
 // Convierte el texto crudo de una requisición (texto de PDF u OCR) en artículos: intenta carta de entrega y bloques por columnas antes del parseo línea por línea, y junta las líneas no reconocidas.
+// Una línea de la tabla de la requisición: código, cantidad, unidad
+// y descripción ("13747 3.00 CAJAS PAPEL PARA MANOS..."). Si el
+// regex casa pero la fila no es plausible, devuelve null para que
+// la línea se pruebe como fila SAT.
+export function parsearLineaTabla(linea: string): ItemRequisicion | null {
+  const match = linea.match(FILA_REQUISICION)
+  if (!match) return null
+  const codigo = match[1]
+  const cantidad = parseCantidad(match[2])
+  const descripcionDetectada = limpiarDescripcion(match[4])
+  const { unidad, descripcion } = separarUnidadAlInicio(descripcionDetectada, normalizarUnidad(match[3] ?? ''))
+  const esSoloUnidad = !descripcion.includes(' ') && (UNIDADES_COMUNES as readonly string[]).includes(normalizarUnidad(descripcion))
+  if (!esFilaPlausible(cantidad, descripcion) || descripcion.length < 3 || esSoloUnidad) return null
+  return { codigo_pdf: codigo, cantidad, unidad, descripcion_pdf: descripcion }
+}
+
+// Una línea del SAT: cantidad, unidad, código y descripción
+// ("3.00 H87 - PIEZA 13747 - PAPEL PARA MANOS...").
+export function parsearLineaSat(linea: string): ItemRequisicion | null {
+  const match = linea.match(FILA_SAT) || linea.match(FILA_SAT_SIN_GUIONES)
+  if (!match) return null
+  const cantidad = parseCantidad(match[1])
+  const unidad = normalizarUnidad(match[2])
+  const codigo = match[3]
+  const descripcion = limpiarDescripcion(match[4])
+  if (!esFilaPlausible(cantidad, descripcion) || descripcion.length < 3) return null
+  return { codigo_pdf: codigo, cantidad, unidad, descripcion_pdf: descripcion }
+}
+
 export function parseRequisicion(textoCrudo: string): ResultadoParseo {
   const lineasBase = (textoCrudo || '')
     .replace(/\u00a0/g, ' ')
@@ -718,31 +951,10 @@ export function parseRequisicion(textoCrudo: string): ResultadoParseo {
   const lineasNoReconocidas: string[] = []
 
   for (const linea of lineas) {
-    let match = linea.match(FILA_REQUISICION)
-    if (match) {
-      const codigo = match[1]
-      const cantidad = parseCantidad(match[2])
-      const descripcionDetectada = limpiarDescripcion(match[4])
-      const { unidad, descripcion } = separarUnidadAlInicio(descripcionDetectada, normalizarUnidad(match[3] ?? ''))
-      const esSoloUnidad = !descripcion.includes(' ') && (UNIDADES_COMUNES as readonly string[]).includes(normalizarUnidad(descripcion))
-
-      if (esFilaPlausible(cantidad, descripcion) && descripcion.length >= 3 && !esSoloUnidad) {
-        items.push({ codigo_pdf: codigo, cantidad, unidad, descripcion_pdf: descripcion })
-        continue
-      }
-    }
-
-    match = linea.match(FILA_SAT) || linea.match(FILA_SAT_SIN_GUIONES)
-    if (match) {
-      const cantidad = parseCantidad(match[1])
-      const unidad = normalizarUnidad(match[2])
-      const codigo = match[3]
-      const descripcion = limpiarDescripcion(match[4])
-
-      if (esFilaPlausible(cantidad, descripcion) && descripcion.length >= 3) {
-        items.push({ codigo_pdf: codigo, cantidad, unidad, descripcion_pdf: descripcion })
-        continue
-      }
+    const item = parsearLineaTabla(linea) ?? parsearLineaSat(linea)
+    if (item) {
+      items.push(item)
+      continue
     }
 
     if (esLineaUtilParaRevision(linea)) lineasNoReconocidas.push(linea)

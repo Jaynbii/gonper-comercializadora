@@ -1,7 +1,38 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { parseRequisicion } from './requisicion.ts'
+import {
+  parseRequisicion,
+  cortarEnPrecio,
+  quitarBasuraSat,
+  limpiarCaracteres,
+  quitarTokensBasuraFinal,
+  esUnidadConocida,
+  esPalabraNombre,
+  esFragmentoCorto,
+  esFragmentoCuatro,
+  esEntero,
+  esPuntuacionSola,
+  tipoEnteroCola,
+  tipoTokenCola,
+  medirColaBasura,
+  decidirQuitarCola,
+  quitarColaOcr,
+  uneTresLineas,
+  uneCodigoConCantidad,
+  debeUnirse,
+  unirUnaPasada,
+  normalizarMarcaVineta,
+  repararArtefactosCantidad,
+  repararMedioPegado,
+  completarCantidadPerdida,
+  extraerCodigosBloque,
+  extraerCantidadesBloque,
+  extraerDescripcionesBloque,
+  armarItemsBloque,
+  parsearLineaTabla,
+  parsearLineaSat,
+} from './requisicion.ts'
 import { normalizarUnidad } from './unidades.ts'
 
 const DOCUMENTO = [
@@ -847,4 +878,439 @@ test('no parte una fila normal aunque la descripción traiga números', () => {
 
   assert.equal(items.length, 2)
   assert.equal(items[0].descripcion_pdf, 'PAPEL HIGIENICO JUMBO 12/200 MTS')
+})
+
+// 4c — limpiarDescripcion partida en pasos (comportamiento idéntico;
+// la suite de arriba es la red de caracterización). Paso 1: cortar
+// en el primer precio decimal.
+test('cortarEnPrecio corta la descripción en el primer precio y no toca lo demás', () => {
+  assert.equal(
+    cortarEnPrecio('PAPEL PARA MANOS EN ROLLO 736.60 2,209.80'),
+    'PAPEL PARA MANOS EN ROLLO',
+  )
+  assert.equal(cortarEnPrecio('JABON 500 ML 100.00 100.00'), 'JABON 500 ML')
+  assert.equal(cortarEnPrecio('PAPEL HIGIENICO JUMBO 12/200 MTS'), 'PAPEL HIGIENICO JUMBO 12/200 MTS')
+})
+
+// Paso 2: basura del SAT que viene después de la descripción.
+test('quitarBasuraSat quita el objeto de impuesto, el IVA y el IMPORTE', () => {
+  assert.equal(quitarBasuraSat('PAPEL 02 - Sí Objeto De Impuesto'), 'PAPEL ')
+  assert.equal(quitarBasuraSat('PAPEL IVA: 16% TRASLADADO'), 'PAPEL ')
+  assert.equal(quitarBasuraSat('PAPEL IMPORTE 123.45'), 'PAPEL ')
+  assert.equal(quitarBasuraSat('PAPEL PARA MANOS'), 'PAPEL PARA MANOS')
+})
+
+// Paso 3: limpieza estándar de caracteres.
+test('limpiarCaracteres quita lo que no es letra, número ni puntuación del nombre', () => {
+  assert.equal(limpiarCaracteres('  — PAPEL, PARA; MANOS... '), 'PAPEL, PARA MANOS')
+  assert.equal(limpiarCaracteres('PAPEL P/WC JUMBO 400'), 'PAPEL P/WC JUMBO 400')
+})
+
+// Paso 4: tokens basura del final y letra suelta del inicio.
+test('quitarTokensBasuraFinal quita la basura del final y la letra suelta del inicio', () => {
+  assert.deepEqual(
+    quitarTokensBasuraFinal(['PAPEL', 'PARA', 'MANOS', 'EN', 'ROLLO', 'E']),
+    ['PAPEL', 'PARA', 'MANOS', 'EN', 'ROLLO'],
+  )
+  assert.deepEqual(
+    quitarTokensBasuraFinal(['E', 'PAPEL', 'PARA', 'MANOS']),
+    ['PAPEL', 'PARA', 'MANOS'],
+  )
+  assert.deepEqual(
+    quitarTokensBasuraFinal(['JABON', 'LIQUIDO', 'PARA', 'MANOS', 'ANE16', '-', 'A7E.16']),
+    ['JABON', 'LIQUIDO', 'PARA', 'MANOS'],
+  )
+  assert.deepEqual(
+    quitarTokensBasuraFinal(['PAPEL', 'HIGIENICO', 'JUMBO', '12/200', 'MTS']),
+    ['PAPEL', 'HIGIENICO', 'JUMBO', '12/200', 'MTS'],
+  )
+})
+
+// 4c — paso 5 de limpiarDescripcion: la cola de basura del OCR.
+// Clasificadores de token (nivel de módulo).
+test('los clasificadores de la cola distinguen unidades, palabras y fragmentos', () => {
+  assert.equal(esUnidadConocida('CAJA'), true)
+  assert.equal(esUnidadConocida('KGS.'), true)
+  assert.equal(esUnidadConocida('JUMBO'), false)
+  assert.equal(esPalabraNombre('JUMBO'), true)
+  assert.equal(esPalabraNombre('CAJA'), false)
+  assert.equal(esPalabraNombre('DE'), false)
+  assert.equal(esFragmentoCorto('DES'), true)
+  assert.equal(esFragmentoCorto('CAJA'), false)
+  assert.equal(esFragmentoCorto('MANOS'), false)
+  assert.equal(esFragmentoCuatro('TENO'), true)
+  assert.equal(esFragmentoCuatro('CAJA'), false)
+  assert.equal(esEntero('38'), true)
+  assert.equal(esEntero('1840'), true)
+  assert.equal(esEntero('12/200'), false)
+  assert.equal(esPuntuacionSola('...'), true)
+  assert.equal(esPuntuacionSola('TA'), false)
+})
+
+// El entero de la cola: 4+ dígitos siempre es resto de precio; uno de
+// 2-3 dígitos solo sigue si NO sigue a una palabra real del nombre.
+test('tipoEnteroCola clasifica el entero según su largo y lo que tiene antes', () => {
+  assert.equal(tipoEnteroCola('1840', undefined), 'enteroFuerte')
+  assert.equal(tipoEnteroCola('38', 'JUMBO'), 'fin')
+  assert.equal(tipoEnteroCola('38', 'KGS.'), 'entero')
+  assert.equal(tipoEnteroCola('38', undefined), 'entero')
+})
+
+test('tipoTokenCola clasifica cada token de la cola por su forma', () => {
+  assert.equal(tipoTokenCola('DES', undefined), 'corto')
+  assert.equal(tipoTokenCola('TENO', undefined), 'cuatro')
+  assert.equal(tipoTokenCola('1840', undefined), 'enteroFuerte')
+  assert.equal(tipoTokenCola('38', 'JUMBO'), 'fin')
+  assert.equal(tipoTokenCola('38', 'KGS.'), 'entero')
+  assert.equal(tipoTokenCola('E', undefined), 'letra')
+  assert.equal(tipoTokenCola('...', undefined), 'puntuacion')
+  assert.equal(tipoTokenCola('MANOS', undefined), 'fin')
+})
+
+// La medida de la cola: cuántos tokens, cuántos fragmentos cortos,
+// cuántos fragmentos y si hay evidencia fuerte (número de 4+ dígitos
+// o puntuación sola).
+test('medirColaBasura mide la cola desde el final hasta la primera palabra real', () => {
+  assert.deepEqual(
+    medirColaBasura(['RECOGEDOR', 'DE', 'LAMINA', 'REFORZADA', '1840', 'Y', 'TENO']),
+    { cola: 3, fragmentosCortos: 0, fragmentos: 1, evidenciaFuerte: true },
+  )
+  assert.deepEqual(
+    medirColaBasura(['PAPEL', 'P/WC', 'JUMBO', '400']),
+    { cola: 0, fragmentosCortos: 0, fragmentos: 0, evidenciaFuerte: false },
+  )
+  assert.deepEqual(
+    medirColaBasura(['JABON', 'C/9', 'KGS.', '38']),
+    { cola: 1, fragmentosCortos: 0, fragmentos: 0, evidenciaFuerte: false },
+  )
+  assert.deepEqual(
+    medirColaBasura(['PAPEL', 'PARA', 'MANOS', '...']),
+    { cola: 1, fragmentosCortos: 0, fragmentos: 0, evidenciaFuerte: true },
+  )
+  assert.deepEqual(
+    medirColaBasura([]),
+    { cola: 0, fragmentosCortos: 0, fragmentos: 0, evidenciaFuerte: false },
+  )
+})
+
+// La decisión: la cola solo se quita con evidencia (2+ fragmentos
+// cortos, fragmento de 2 letras con respaldo, evidencia fuerte con
+// fragmento, o entero suelto) y dejando 2+ tokens.
+test('decidirQuitarCola quita la cola solo con evidencia y dejando 2+ tokens', () => {
+  assert.equal(
+    decidirQuitarCola(
+      ['RECOGEDOR', 'DE', 'LAMINA', 'REFORZADA', '1840', 'Y', 'TENO'],
+      { cola: 3, fragmentosCortos: 0, fragmentos: 1, evidenciaFuerte: true },
+    ),
+    true,
+  )
+  assert.equal(
+    decidirQuitarCola(
+      ['PAPEL', 'P/WC', 'JUMBO', '400'],
+      { cola: 0, fragmentosCortos: 0, fragmentos: 0, evidenciaFuerte: false },
+    ),
+    false,
+  )
+  assert.equal(
+    decidirQuitarCola(
+      ['JABON', 'C/9', 'KGS.', '38'],
+      { cola: 1, fragmentosCortos: 0, fragmentos: 0, evidenciaFuerte: false },
+    ),
+    true,
+  )
+  assert.equal(
+    decidirQuitarCola(
+      ['CLORO', 'DE', '20', 'LITROS', 'Ae'],
+      { cola: 1, fragmentosCortos: 1, fragmentos: 1, evidenciaFuerte: false },
+    ),
+    true,
+  )
+  assert.equal(
+    decidirQuitarCola(
+      ['JABON', '1', 'KILO', 'TA'],
+      { cola: 1, fragmentosCortos: 1, fragmentos: 1, evidenciaFuerte: false },
+    ),
+    true,
+  )
+  assert.equal(
+    decidirQuitarCola(
+      ['PAPEL', 'PARA', 'MANOS', 'E', 'CA'],
+      { cola: 2, fragmentosCortos: 1, fragmentos: 1, evidenciaFuerte: false },
+    ),
+    true,
+  )
+  assert.equal(
+    decidirQuitarCola(
+      ['JABON', 'C/9', 'KGS.', '38', 'TA'],
+      { cola: 2, fragmentosCortos: 1, fragmentos: 1, evidenciaFuerte: false },
+    ),
+    false,
+  )
+  assert.equal(
+    decidirQuitarCola(
+      ['TANQUE', 'DE', 'GAS'],
+      { cola: 2, fragmentosCortos: 2, fragmentos: 2, evidenciaFuerte: false },
+    ),
+    false,
+  )
+  // "JUMBO 400" se queda: el entero suelto sigue a una palabra real
+  // del nombre, así que no es resto del precio.
+  assert.equal(
+    decidirQuitarCola(
+      ['JABON', 'JUMBO', '400'],
+      { cola: 1, fragmentosCortos: 0, fragmentos: 0, evidenciaFuerte: false },
+    ),
+    false,
+  )
+})
+
+// El paso 5 completo: medir + decidir + cortar.
+test('quitarColaOcr quita la cola de basura del OCR sin tocar nombres reales', () => {
+  assert.deepEqual(
+    quitarColaOcr(['RECOGEDOR', 'DE', 'LAMINA', 'REFORZADA', '1840', 'Y', 'TENO']),
+    ['RECOGEDOR', 'DE', 'LAMINA', 'REFORZADA'],
+  )
+  assert.deepEqual(
+    quitarColaOcr(['PAPEL', 'PARA', 'MANOS', 'EN', 'ROLLO', 'DES', 'LO']),
+    ['PAPEL', 'PARA', 'MANOS', 'EN', 'ROLLO'],
+  )
+  assert.deepEqual(
+    quitarColaOcr(['PAPEL', 'P/WC', 'JUMBO', '400']),
+    ['PAPEL', 'P/WC', 'JUMBO', '400'],
+  )
+  assert.deepEqual(
+    quitarColaOcr(['JABON', 'C/9', 'KGS.', '38']),
+    ['JABON', 'C/9', 'KGS.'],
+  )
+  assert.deepEqual(
+    quitarColaOcr(['CLORO', 'DE', '20', 'LITROS', 'Ae']),
+    ['CLORO', 'DE', '20', 'LITROS'],
+  )
+  assert.deepEqual(quitarColaOcr(['JABON', '500', 'ML']), ['JABON', '500', 'ML'])
+  assert.deepEqual(quitarColaOcr(['TANQUE', 'DE', 'GAS']), ['TANQUE', 'DE', 'GAS'])
+  assert.deepEqual(quitarColaOcr([]), [])
+})
+
+// 4c — unirLineasPartidas partida en predicado + pasada. El caso de
+// tres líneas es la fila SAT partida (número, unidad SAT, código con
+// descripción).
+test('uneTresLineas detecta la fila SAT partida en tres líneas', () => {
+  assert.equal(uneTresLineas('15280', 'H87 - PIEZA', '13747 - PAPEL PARA MANOS'), true)
+  assert.equal(uneTresLineas('15280', 'H87 - PIEZA', undefined), false)
+  assert.equal(uneTresLineas('15280', 'OTRA COSA', '13747 - PAPEL PARA MANOS'), false)
+  assert.equal(uneTresLineas('PAPEL', 'H87 - PIEZA', '13747 - PAPEL PARA MANOS'), false)
+})
+
+test('uneCodigoConCantidad detecta código solo seguido de cantidad', () => {
+  assert.equal(uneCodigoConCantidad('13747', '3.00 CAJAS'), true)
+  assert.equal(uneCodigoConCantidad('13747', '13748'), false)
+  assert.equal(uneCodigoConCantidad('PAPEL', '3.00'), false)
+  assert.equal(uneCodigoConCantidad('13747', undefined), false)
+})
+
+test('debeUnirse decide si dos líneas son una sola fila partida', () => {
+  assert.equal(debeUnirse('13747', '3.00', undefined), true)
+  assert.equal(debeUnirse('13747 3.00', 'CAJAS', undefined), true)
+  assert.equal(debeUnirse('13747 3.00 CAJAS', 'PAPEL PARA MANOS EN ROLLO', undefined), true)
+  assert.equal(debeUnirse('15280', 'H87 - PIEZA', '13747 - PAPEL PARA MANOS'), true)
+  assert.equal(debeUnirse('15280', 'H87 - PIEZA', 'OTRA COSA'), true)
+  assert.equal(debeUnirse('PAPEL PARA MANOS', 'ROLLO', undefined), false)
+  assert.equal(debeUnirse('13747', undefined, undefined), false)
+})
+
+test('unirUnaPasada junta un par por pasada y dice si cambió algo', () => {
+  assert.deepEqual(
+    unirUnaPasada(['13747', '3.00', 'CAJAS', 'PAPEL PARA MANOS EN ROLLO 736.60 2,209.80']),
+    {
+      unidas: ['13747 3.00', 'CAJAS', 'PAPEL PARA MANOS EN ROLLO 736.60 2,209.80'],
+      huboCambio: true,
+    },
+  )
+  assert.deepEqual(
+    unirUnaPasada(['15280', 'H87 - PIEZA', '13747 - PAPEL PARA MANOS']),
+    {
+      unidas: ['15280 H87 - PIEZA 13747 - PAPEL PARA MANOS'],
+      huboCambio: true,
+    },
+  )
+  assert.deepEqual(
+    unirUnaPasada(['13747 3.00 CAJAS PAPEL PARA MANOS']),
+    { unidas: ['13747 3.00 CAJAS PAPEL PARA MANOS'], huboCambio: false },
+  )
+})
+
+// 4c — normalizarLineaCarta partida en marca + 3 reparaciones.
+test('normalizarMarcaVineta unifica la marca de viñeta sin tocar palabras con e', () => {
+  assert.equal(normalizarMarcaVineta('• 2 porron de cloro'), '• 2 porron de cloro')
+  assert.equal(normalizarMarcaVineta('+ 2 porrones de cloro'), '• 2 porrones de cloro')
+  assert.equal(normalizarMarcaVineta('e 2porrones de cloro'), '• 2porrones de cloro')
+  assert.equal(normalizarMarcaVineta('e 5escobas de espiga reforzadas'), '• 5escobas de espiga reforzadas')
+  assert.equal(normalizarMarcaVineta('eScepillos de mango largo'), '• 5 cepillos de mango largo')
+  assert.equal(normalizarMarcaVineta('e2porrones de cloro'), '• 2porrones de cloro')
+  assert.equal(normalizarMarcaVineta('Escobas de espiga reforzadas'), 'Escobas de espiga reforzadas')
+  assert.equal(normalizarMarcaVineta('e bulto de bolsas negras medianas'), '• bulto de bolsas negras medianas')
+  assert.equal(normalizarMarcaVineta('e Y bulto de bolsas negras medianas'), '• Y bulto de bolsas negras medianas')
+  assert.equal(normalizarMarcaVineta('e Scepillos de mango largo'), '• Scepillos de mango largo')
+  assert.equal(normalizarMarcaVineta('e escobas de espiga reforzadas'), 'e escobas de espiga reforzadas')
+  assert.equal(normalizarMarcaVineta('e Y escobas de espiga'), 'e Y escobas de espiga')
+  assert.equal(normalizarMarcaVineta('e Y'), 'e Y')
+})
+
+test('repararArtefactosCantidad repone el 5 como S y el medio como Y suelta', () => {
+  assert.equal(repararArtefactosCantidad('Scepillos de mango largo', '• '), '• 5 cepillos de mango largo')
+  assert.equal(repararArtefactosCantidad('Y bulto de bolsas negras medianas', '• '), '• ½ bulto de bolsas negras medianas')
+  assert.equal(repararArtefactosCantidad('2 porron de cloro', '• '), null)
+  assert.equal(repararArtefactosCantidad('bulto de bolsas negras medianas', '• '), null)
+  assert.equal(repararArtefactosCantidad('Y escobas de espiga', '• '), null)
+  assert.equal(repararArtefactosCantidad('', '• '), null)
+  assert.equal(repararArtefactosCantidad('Scepillos de mango largo', ''), null)
+})
+
+test('repararMedioPegado despega el medio pegado a la unidad', () => {
+  assert.equal(repararMedioPegado('Yabulto de bolsas negras medianas', '• '), '• ½ bulto de bolsas negras medianas')
+  assert.equal(repararMedioPegado('Ysbulto de bolsas negras jumbo', '• '), '• ½ bulto de bolsas negras jumbo')
+  assert.equal(repararMedioPegado('%bulto de bolsas negras jumbo', '• '), '• ½ bulto de bolsas negras jumbo')
+  assert.equal(repararMedioPegado('Yam de algo', '• '), null)
+  assert.equal(repararMedioPegado('Yascobas de espiga', '• '), null)
+  assert.equal(repararMedioPegado('', '• '), null)
+  assert.equal(repararMedioPegado('2 porron de cloro', '• '), null)
+})
+
+test('completarCantidadPerdida pone el medio cuando falta la cantidad', () => {
+  assert.equal(completarCantidadPerdida('bulto de bolsas negras medianas', '• '), '• ½ bulto de bolsas negras medianas')
+  assert.equal(completarCantidadPerdida('bulto de bolsas negras medianas', ''), '½ bulto de bolsas negras medianas')
+  assert.equal(completarCantidadPerdida('2 porron de cloro', '• '), null)
+  assert.equal(completarCantidadPerdida('escobas de espiga reforzadas', '• '), null)
+  assert.equal(completarCantidadPerdida('', '• '), null)
+})
+
+// 4c — parsearBloquesColumnas partida en 3 extractores + armado.
+test('extraerCodigosBloque junta las líneas de solo códigos', () => {
+  assert.deepEqual(
+    extraerCodigosBloque(['13747 13748', '13749', '10 PIEZA'], 0),
+    { codigos: ['13747', '13748', '13749'], indices: [0, 1], siguiente: 2 },
+  )
+  assert.deepEqual(
+    extraerCodigosBloque(['10 PIEZA'], 0),
+    { codigos: [], indices: [], siguiente: 0 },
+  )
+})
+
+test('extraerCantidadesBloque junta cantidad+unidad hasta el máximo', () => {
+  assert.deepEqual(
+    extraerCantidadesBloque(['10 PIEZA 5 CAJA', '3 LITRO', 'PAPEL'], 0, 3),
+    {
+      cantidades: [
+        { cantidad: 10, unidad: 'PIEZA' },
+        { cantidad: 5, unidad: 'CAJA' },
+        { cantidad: 3, unidad: 'LITRO' },
+      ],
+      indices: [0, 1],
+      siguiente: 2,
+    },
+  )
+  // El máximo se revisa antes de procesar cada línea: una línea con
+  // dos cantidades mete las dos aunque el máximo sea 1.
+  assert.deepEqual(
+    extraerCantidadesBloque(['10 PIEZA 5 CAJA'], 0, 1),
+    {
+      cantidades: [
+        { cantidad: 10, unidad: 'PIEZA' },
+        { cantidad: 5, unidad: 'CAJA' },
+      ],
+      indices: [0],
+      siguiente: 1,
+    },
+  )
+  assert.deepEqual(
+    extraerCantidadesBloque(['0 PIEZA 10 CAJA'], 0, 2),
+    { cantidades: [{ cantidad: 10, unidad: 'CAJA' }], indices: [0], siguiente: 1 },
+  )
+  assert.deepEqual(
+    extraerCantidadesBloque(['PAPEL'], 0, 2),
+    { cantidades: [], indices: [], siguiente: 0 },
+  )
+})
+
+test('extraerDescripcionesBloque junta descripciones hasta el máximo', () => {
+  assert.deepEqual(
+    extraerDescripcionesBloque(['PAPEL HIGIENICO', 'CLORO', 'TOTAL'], 0, 2),
+    { descripciones: ['PAPEL HIGIENICO', 'CLORO'], indices: [0, 1], siguiente: 2 },
+  )
+  assert.deepEqual(
+    extraerDescripcionesBloque(['AB', 'PAPEL HIGIENICO'], 0, 1),
+    { descripciones: ['PAPEL HIGIENICO'], indices: [1], siguiente: 2 },
+  )
+  assert.deepEqual(
+    extraerDescripcionesBloque(['PAPEL', 'TOTAL GENERAL'], 0, 2),
+    { descripciones: ['PAPEL'], indices: [0], siguiente: 1 },
+  )
+})
+
+test('armarItemsBloque arma los ítems con su código, cantidad y unidad', () => {
+  assert.deepEqual(
+    armarItemsBloque(
+      ['ART0001', 'ART0002'],
+      [
+        { cantidad: 10, unidad: 'PIEZA' },
+        { cantidad: 5, unidad: 'CAJA' },
+      ],
+      ['PAPEL HIGIENICO', 'XCAJA DE CARTON'],
+    ),
+    [
+      { codigo_pdf: 'ART0001', cantidad: 10, unidad: 'PIEZA', descripcion_pdf: 'PAPEL HIGIENICO' },
+      { codigo_pdf: 'ART0002', cantidad: 5, unidad: 'CAJA', descripcion_pdf: 'DE CARTON' },
+    ],
+  )
+})
+
+// 4c — parseRequisicion partida en línea de tabla + línea SAT.
+test('parsearLineaTabla extrae la fila de la tabla de la requisición', () => {
+  assert.deepEqual(
+    parsearLineaTabla('13747 3.00 CAJAS PAPEL PARA MANOS EN ROLLO 736.60 2,209.80'),
+    { codigo_pdf: '13747', cantidad: 3, unidad: 'CAJA', descripcion_pdf: 'PAPEL PARA MANOS EN ROLLO' },
+  )
+  assert.equal(parsearLineaTabla('PAPEL PARA MANOS EN ROLLO'), null)
+  assert.equal(parsearLineaTabla('13747 0.00 CAJAS PAPEL PARA MANOS'), null)
+  assert.equal(parsearLineaTabla('13747 3.00 CAJAS CAJA'), null)
+})
+
+test('parsearLineaSat extrae la fila del SAT con y sin guiones', () => {
+  assert.deepEqual(
+    parsearLineaSat('3.00 H87 - PIEZA 13747 - PAPEL PARA MANOS'),
+    { codigo_pdf: '13747', cantidad: 3, unidad: 'PIEZA', descripcion_pdf: 'PAPEL PARA MANOS' },
+  )
+  assert.deepEqual(
+    parsearLineaSat('3.00 H87 PIEZA 13747 PAPEL PARA MANOS'),
+    { codigo_pdf: '13747', cantidad: 3, unidad: 'PIEZA', descripcion_pdf: 'PAPEL PARA MANOS' },
+  )
+  assert.equal(parsearLineaSat('PAPEL PARA MANOS EN ROLLO'), null)
+  assert.equal(parsearLineaSat('0.00 H87 - PIEZA 13747 - PAPEL PARA MANOS'), null)
+})
+
+test('encabezado de columnas sin códigos no produce ítems', () => {
+  const { items } = parseRequisicion(
+    ['CODIGO CANTIDAD UNIDAD DESCRIPCION', 'PAPEL PARA MANOS'].join('\n'),
+  )
+  assert.equal(items.length, 0)
+})
+
+test('la fila SAT produce ítem aunque la tabla no la case', () => {
+  const { items } = parseRequisicion('3.00 H87 - PIEZA 13747 - PAPEL PARA MANOS')
+  assert.deepEqual(items, [
+    { codigo_pdf: '13747', cantidad: 3, unidad: 'PIEZA', descripcion_pdf: 'PAPEL PARA MANOS' },
+  ])
+})
+
+test('el bloque se descarta si las cantidades no cuadran con los códigos', () => {
+  const { items } = parseRequisicion(
+    [
+      'CODIGO CANTIDAD UNIDAD DESCRIPCION',
+      '13747 13748',
+      '10 PIEZA',
+      'PAPEL HIGIENICO',
+      'CLORO',
+    ].join('\n'),
+  )
+  assert.equal(items.length, 0)
 })
