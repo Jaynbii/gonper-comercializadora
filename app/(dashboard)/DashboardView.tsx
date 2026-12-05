@@ -4,6 +4,7 @@ import { ArrowRight, ArrowUpRight, CheckCircle2, Inbox, Plus } from 'lucide-reac
 import EstadoBadge from '@/components/EstadoBadge'
 import FaltantesStat from './FaltantesStat'
 import CompletasStat from './CompletasStat'
+import { nombreCliente } from '@/utils/nombreCliente'
 
 export type UltimaOrden = {
   id: string
@@ -47,16 +48,6 @@ const fechaCorta = new Intl.DateTimeFormat('es-MX', {
   month: 'short',
   timeZone: 'America/Mazatlan',
 })
-
-function nombreCliente(clientes: unknown) {
-  const registro = Array.isArray(clientes) ? clientes[0] : clientes
-
-  if (!registro || typeof registro !== 'object') return 'Cliente sin asignar'
-
-  const nombre = (registro as { nombre?: unknown }).nombre
-
-  return typeof nombre === 'string' && nombre ? nombre : 'Cliente sin asignar'
-}
 
 export default function DashboardView({
   hoy,
@@ -177,7 +168,7 @@ export default function DashboardView({
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[13.5px] font-medium">
-                        {nombreCliente(orden.clientes)}
+                        {nombreCliente(orden.clientes, 'Cliente sin asignar')}
                       </p>
                       <p className="mt-0.5 text-[11px] text-gonper-muted">
                         <ViewTransition

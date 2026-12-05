@@ -2,6 +2,11 @@
 
 import { createClient, generarNuevoSku } from '@/utils/supabase/server' // Importamos generarNuevoSku
 import { revalidatePath } from 'next/cache'
+import {
+  crearUrlFirmadaPdf,
+  URL_OCR_SEGUNDOS,
+  URL_VER_SEGUNDOS,
+} from '@/utils/urlsFirmadas'
 import { normalizarUnidad } from '@/utils/unidades'
 import { buscarProductoSimilarPorNombre, type ProductoCatalogo } from '@/utils/vincularProductos'
 import { surtirConCliente, type ResultadoSurtido } from '@/utils/surtir'
@@ -25,24 +30,21 @@ type ItemDetectado = {
   id_bd?: string | null
 }
 
-export async function obtenerUrlPDF(pdfPath: string) {
+// URL firmada del PDF (Fase 2): `obtenerUrlPDF` y
+// `obtenerUrlParaOCR` eran idénticas salvo los segundos y el
+// mensaje. El flujo vive en `crearUrlFirmadaPdf`; aquí solo queda
+// la vigencia de cada uso.
+async function urlFirmada(pdfPath: string, segundos: number, mensajeError: string) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('No autorizado')
+  return crearUrlFirmadaPdf(supabase, pdfPath, segundos, mensajeError)
+}
 
-  const { data, error } = await supabase.storage.from('pdf-facturas').createSignedUrl(pdfPath, 120)
-  if (error || !data) throw new Error('No se pudo generar el enlace del PDF')
-  return data.signedUrl
+export async function obtenerUrlPDF(pdfPath: string) {
+  return urlFirmada(pdfPath, URL_VER_SEGUNDOS, 'No se pudo generar el enlace del PDF')
 }
 
 export async function obtenerUrlParaOCR(pdfPath: string) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error('No autorizado')
-
-  const { data, error } = await supabase.storage.from('pdf-facturas').createSignedUrl(pdfPath, 300)
-  if (error || !data) throw new Error('No se pudo obtener la URL del PDF para el OCR')
-  return data.signedUrl
+  return urlFirmada(pdfPath, URL_OCR_SEGUNDOS, 'No se pudo obtener la URL del PDF para el OCR')
 }
 
 /**
@@ -144,7 +146,7 @@ export async function obtenerUrlFacturaFirmada(
 
   const { data, error: errorUrl } = await supabase.storage
     .from('pdf-facturas')
-    .createSignedUrl(orden.factura_firmada_path, 120)
+    .createSignedUrl(orden.factura_firmada_path, URL_VER_SEGUNDOS)
   if (errorUrl || !data) {
     return { success: false, error: 'No se pudo abrir la foto.' }
   }

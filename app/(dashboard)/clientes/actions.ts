@@ -2,6 +2,7 @@
 
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
+import { eliminarYRevalidar } from '../accionesComunes'
 
 export async function crearCliente(formData: FormData) {
   const supabase = await createClient()
@@ -49,15 +50,16 @@ export async function actualizarCliente(id: string, formData: FormData) {
   return { success: true }
 }
 
-export async function eliminarCliente(id: string) {
-  const supabase = await createClient()
-  const { error } = await supabase.from('clientes').delete().eq('id', id)
-  
-  if (error) {
-    if (error.code === '23503') return { error: 'No se puede eliminar porque tiene requisiciones asociadas.' }
-    return { error: error.message }
-  }
+// Datos del borrado de cliente (Fase 2): tabla, mensaje de
+// dependencias y ruta a revalidar. El flujo (borrar + revalidar)
+// vive una sola vez en `eliminarYRevalidar` (accionesComunes).
+const OPCIONES_ELIMINAR_CLIENTE = {
+  tabla: 'clientes',
+  mensajeSiTieneDependencias:
+    'No se puede eliminar porque tiene requisiciones asociadas.',
+  ruta: '/clientes',
+}
 
-  revalidatePath('/clientes')
-  return { success: true }
+export async function eliminarCliente(id: string) {
+  return eliminarYRevalidar({ ...OPCIONES_ELIMINAR_CLIENTE, id })
 }

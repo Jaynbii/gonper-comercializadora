@@ -1,4 +1,5 @@
 import { normalizarUnidad, patronUnidades, UNIDADES_COMUNES } from './unidades.ts'
+import { quitarAcentos } from './normalizarTexto.ts'
 
 export type ItemRequisicion = {
   codigo_pdf: string
@@ -36,13 +37,9 @@ const PALABRAS_ENCABEZADO_REGEX = new RegExp(
   'gi',
 )
 
-function sinAcentos(texto: string) {
-  return texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-}
-
 function esLineaInformativa(linea: string) {
-  const palabras = sinAcentos(linea).trim().split(/\s+/).filter(Boolean)
-  const coincidencias = sinAcentos(linea).match(PALABRAS_ENCABEZADO_REGEX) ?? []
+  const palabras = quitarAcentos(linea).trim().split(/\s+/).filter(Boolean)
+  const coincidencias = quitarAcentos(linea).match(PALABRAS_ENCABEZADO_REGEX) ?? []
 
   if (coincidencias.length >= 2) return true
   return coincidencias.length === 1 && palabras.length <= 3
@@ -369,7 +366,7 @@ const RE_CANTIDAD_UNIDAD = new RegExp(`(\\d+(?:[.,:]\\d{1,3})?)\\s*((?:${UNIDADE
 
 function parsearBloquesColumnas(lineas: string[]): { items: ItemRequisicion[], consumidas: Set<number> } {
   const sinResultado = { items: [], consumidas: new Set<number>() }
-  const indiceEncabezado = lineas.findIndex((linea) => RE_ENCABEZADO_COLUMNAS.test(sinAcentos(linea)))
+  const indiceEncabezado = lineas.findIndex((linea) => RE_ENCABEZADO_COLUMNAS.test(quitarAcentos(linea)))
   if (indiceEncabezado < 0) return sinResultado
 
   const codigos: string[] = []
@@ -411,8 +408,8 @@ function parsearBloquesColumnas(lineas: string[]): { items: ItemRequisicion[], c
 
   while (indice < lineas.length && descripciones.length < codigos.length) {
     const linea = lineas[indice].trim()
-    if (RE_ENCABEZADO_COLUMNAS.test(sinAcentos(linea))) break
-    if (RE_FIN_BLOQUE.test(sinAcentos(linea))) break
+    if (RE_ENCABEZADO_COLUMNAS.test(quitarAcentos(linea))) break
+    if (RE_FIN_BLOQUE.test(quitarAcentos(linea))) break
 
     const descripcion = limpiarDescripcion(linea)
     if (descripcion.length >= 3) {
@@ -639,9 +636,9 @@ function parsearLineaVineta(linea: string): ItemRequisicion | null {
 
 function esCartaEntrega(lineas: string[]): boolean {
   const texto = lineas.join('\n')
-  const tieneFrase = /se\s+hace\s+entrega/i.test(sinAcentos(texto))
+  const tieneFrase = /se\s+hace\s+entrega/i.test(quitarAcentos(texto))
   const tieneEncabezadoTabla = lineas.some((linea) =>
-    RE_ENCABEZADO_COLUMNAS.test(sinAcentos(linea)),
+    RE_ENCABEZADO_COLUMNAS.test(quitarAcentos(linea)),
   )
   if (tieneEncabezadoTabla) return false
   const vinetasConMarca = lineas.filter((linea) =>

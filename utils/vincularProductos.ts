@@ -1,5 +1,6 @@
 import Fuse from 'fuse.js'
 import { normalizarUnidad } from './unidades.ts'
+import { quitarAcentos } from './normalizarTexto.ts'
 
 /**
  * Vinculación de los artículos leídos de una requisición (factura CONTPAQi)
@@ -64,10 +65,7 @@ export function formatearNombre(str: string) {
 
 // Limpia palabras comunes y unifica el formato para comparar nombres
 export function limpiarParaBusqueda(texto: string) {
-  return texto
-    .toLowerCase() // Todo a minúsculas para evitar problemas de Case
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // Quitar acentos
+  return quitarAcentos(texto.toLowerCase()) // Todo a minúsculas para evitar problemas de Case
     .replace(/\b(de|del|la|el|los|las|en|con|para|y)\b/g, '') // Quitar conectores
     .replace(/[.,#/-]/g, ' ') // Quitar símbolos
     .replace(/\s+/g, ' ')

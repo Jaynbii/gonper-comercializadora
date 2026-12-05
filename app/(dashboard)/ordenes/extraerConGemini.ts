@@ -7,6 +7,7 @@ import {
   parsearRespuestaGemini,
 } from '@/utils/geminiExtraccion'
 import { crearLimiteUso } from '@/utils/limiteUso'
+import { URL_OCR_SEGUNDOS } from '@/utils/urlsFirmadas'
 
 // Lectura de la foto de una requisición con Gemini (la que ya usa el
 // generador de títulos de Patología Oscura): el modelo lee la imagen
@@ -44,7 +45,7 @@ export async function extraerItemsConGemini(pdfPath: string) {
 
   const { data: firmado, error: errorFirma } = await supabase.storage
     .from('pdf-facturas')
-    .createSignedUrl(pdfPath, 300)
+    .createSignedUrl(pdfPath, URL_OCR_SEGUNDOS)
   if (errorFirma || !firmado) return null
 
   const respuestaImagen = await fetch(firmado.signedUrl)
@@ -62,9 +63,6 @@ export async function extraerItemsConGemini(pdfPath: string) {
   }
   const base64 = Buffer.from(bytes).toString('base64')
 
-  const controlador = new AbortController()
-  const temporizador = setTimeout(() => controlador.abort(), 30_000)
-
   let respuestaGemini: Response
   try {
     respuestaGemini = await fetch(
@@ -76,13 +74,14 @@ export async function extraerItemsConGemini(pdfPath: string) {
           'x-goog-api-key': apiKey,
         },
         body: JSON.stringify(construirCuerpoGemini(mimeType, base64)),
-        signal: controlador.signal,
+        // Timeout declarativo (Modern Web Guidance, js/abort-signal-timeout):
+        // sin controlador ni temporizador manual; si vence, el fetch
+        // rechaza con TimeoutError y el catch genérico devuelve null igual.
+        signal: AbortSignal.timeout(30_000),
       },
     )
   } catch {
     return null
-  } finally {
-    clearTimeout(temporizador)
   }
 
   if (!respuestaGemini.ok) {

@@ -2,6 +2,7 @@
 
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
+import { eliminarYRevalidar } from '../accionesComunes'
 
 export async function crearProveedor(formData: FormData) {
   const supabase = await createClient()
@@ -45,12 +46,20 @@ export async function actualizarProveedor(id: string, formData: FormData) {
   return { success: true }
 }
 
+// Datos del borrado de proveedor (Fase 2): en Proveedores
+// cualquier error de borrado se reporta como historial (el único
+// fallo realista es llave foránea). El flujo vive una sola vez en
+// `eliminarYRevalidar` (accionesComunes).
+const OPCIONES_ELIMINAR_PROVEEDOR = {
+  tabla: 'proveedores',
+  mensajeSiTieneDependencias:
+    'No se puede eliminar el proveedor porque tiene historial.',
+  cualquierErrorEsDependencia: true,
+  ruta: '/proveedores',
+}
+
 export async function eliminarProveedor(id: string) {
-  const supabase = await createClient()
-  const { error } = await supabase.from('proveedores').delete().eq('id', id)
-  if (error) return { error: 'No se puede eliminar el proveedor porque tiene historial.' }
-  revalidatePath('/proveedores')
-  return { success: true }
+  return eliminarYRevalidar({ ...OPCIONES_ELIMINAR_PROVEEDOR, id })
 }
 
 // --- GESTIÓN DE PRECIOS (RELACIÓN) ---
@@ -87,10 +96,13 @@ export async function actualizarPrecioProducto(idRelacion: string, nuevoPrecio: 
   return { success: true }
 }
 
+// Datos para quitar un producto de un proveedor (Fase 2): sin
+// mensaje de dependencias, el error real se devuelve tal cual.
+const OPCIONES_QUITAR_PRODUCTO = {
+  tabla: 'producto_proveedores',
+  ruta: '/proveedores',
+}
+
 export async function quitarProductoAProveedor(idRelacion: string) {
-  const supabase = await createClient()
-  const { error } = await supabase.from('producto_proveedores').delete().eq('id', idRelacion)
-  if (error) return { error: error.message }
-  revalidatePath('/proveedores')
-  return { success: true }
+  return eliminarYRevalidar({ ...OPCIONES_QUITAR_PRODUCTO, id: idRelacion })
 }

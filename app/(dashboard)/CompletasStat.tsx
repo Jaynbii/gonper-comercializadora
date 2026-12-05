@@ -4,6 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { ArrowRight, ArrowUpRight } from 'lucide-react'
 import Modal from '@/components/ui/Modal'
+import { nombreCliente } from '@/utils/nombreCliente'
 import type { OrdenCompleta } from './DashboardView'
 
 const fechaCorta = new Intl.DateTimeFormat('es-MX', {
@@ -11,16 +12,6 @@ const fechaCorta = new Intl.DateTimeFormat('es-MX', {
   month: 'short',
   timeZone: 'America/Mazatlan',
 })
-
-function nombreCliente(clientes: unknown) {
-  const registro = Array.isArray(clientes) ? clientes[0] : clientes
-
-  if (!registro || typeof registro !== 'object') return 'Cliente sin asignar'
-
-  const nombre = (registro as { nombre?: unknown }).nombre
-
-  return typeof nombre === 'string' && nombre ? nombre : 'Cliente sin asignar'
-}
 
 // Tarjeta "Requisiciones completas" del dashboard: solo cuentan las
 // entregadas Y firmadas (foto firmada y sellada subida). Al picarla se
@@ -96,7 +87,7 @@ export default function CompletasStat({
                 >
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13.5px] font-medium">
-                      {nombreCliente(orden.clientes)}
+                      {nombreCliente(orden.clientes, 'Cliente sin asignar')}
                     </p>
                     <p className="mt-0.5 text-[11px] text-gonper-muted">
                       <span className="text-[12px] font-semibold text-gonper-text">

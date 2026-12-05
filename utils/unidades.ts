@@ -1,3 +1,5 @@
+import { quitarAcentos } from './normalizarTexto.ts'
+
 // Unidades permitidas en requisiciones y productos; la lectura con IA y el cotejo normalizan a una de estas.
 export const UNIDADES_COMUNES = [
   'PIEZA',
@@ -82,11 +84,7 @@ const ALIAS: Record<string, string> = {
 /** Devuelve la unidad en singular y mayúsculas, o el texto limpio si no es conocida. */
 export function normalizarUnidad(valor: string | null | undefined): string {
   if (!valor) return ''
-  const limpio = valor
-    .trim()
-    .toUpperCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+  const limpio = quitarAcentos(valor.trim().toUpperCase())
     .replace(/\s+/g, ' ')
     .replace(/[.,;:]+$/, '')
   return ALIAS[limpio] ?? limpio

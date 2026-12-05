@@ -4,8 +4,13 @@
 // pertenece al módulo del cotejo (`filtroCotejo.ts`).
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 
-import { normalizarTexto } from './normalizarTexto.ts'
+import { normalizarTexto, quitarAcentos } from './normalizarTexto.ts'
+
+function fuente(ruta: string): string {
+  return readFileSync(new URL(ruta, import.meta.url), 'utf8')
+}
 
 test('normalizarTexto: ignora mayúsculas y acentos', () => {
   assert.equal(normalizarTexto('Jabón C/9 KG'), 'jabon c/9 kg')
@@ -18,4 +23,33 @@ test('normalizarTexto: ignora mayúsculas y acentos', () => {
   assert.equal(normalizarTexto('Güero'), 'guero')
   assert.equal(normalizarTexto(''), '')
   assert.equal(normalizarTexto('gonper'), 'gonper')
+})
+
+test('quitarAcentos: solo quita diacríticos, sin tocar mayúsculas', () => {
+  assert.equal(quitarAcentos('Álvaro Matus'), 'Alvaro Matus')
+  assert.equal(quitarAcentos('Güero'), 'Guero')
+  assert.equal(quitarAcentos('Niño'), 'Nino')
+  assert.equal(quitarAcentos('Jabón C/9 KG'), 'Jabon C/9 KG')
+  assert.equal(quitarAcentos(''), '')
+})
+
+test('quitarAcentos: la primitiva compartida sustituye a sinAcentos', () => {
+  // Fase 2, 2026-12-04 (Regla 4): el `normalize('NFD')` + regex
+  // estaba copiado en 4 sitios. `sinAcentos` (requisicion.ts) era
+  // exactamente esta primitiva; `normalizarUnidad` y
+  // `limpiarParaBusqueda` la usan dentro de su propio flujo
+  // (MAYÚSCULAS+alias, y quitar conectores/símbolos) y conservan
+  // su nombre y su comportamiento.
+  assert.ok(
+    !fuente('./requisicion.ts').includes('function sinAcentos('),
+    'requisicion.ts conserva su sinAcentos local',
+  )
+  assert.ok(
+    fuente('./unidades.ts').includes('quitarAcentos('),
+    'unidades.ts no usa quitarAcentos',
+  )
+  assert.ok(
+    fuente('./vincularProductos.ts').includes('quitarAcentos('),
+    'vincularProductos.ts no usa quitarAcentos',
+  )
 })
