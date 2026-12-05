@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  coincideEstadoCotejo,
+  coincideTextoCotejo,
   filtrarCotejo,
   type FilaCotejo,
 } from './filtroCotejo.ts'
@@ -134,4 +136,25 @@ test('filtrarCotejo: filtro Sin surtir muestra solo lo marcado', () => {
   // Un artículo Sin surtir no es Sin stock ni Completo aunque tenga stock.
   assert.deepEqual(filtrarCotejo(filas, '', 'sin-stock').map((f) => f.id), ['2'])
   assert.deepEqual(filtrarCotejo(filas, '', 'completo').map((f) => f.id), ['1', '3'])
+})
+
+// Predicados extraídos de filtrarCotejo (Fase 4): la función quedó
+// como composición de los dos, sin cambiar el resultado.
+test('coincideTextoCotejo: vacío no filtra; busca por nombre o SKU sin acentos', () => {
+  assert.equal(coincideTextoCotejo(filas[0], ''), true)
+  assert.equal(coincideTextoCotejo(filas[1], 'jabon'), true)
+  assert.equal(coincideTextoCotejo(filas[1], 'art0023'), true)
+  assert.equal(coincideTextoCotejo(filas[1], 'escoba'), false)
+})
+
+test('coincideEstadoCotejo: cada filtro solo deja pasar su estado', () => {
+  assert.equal(coincideEstadoCotejo(filas[0], 'todos'), true)
+  assert.equal(coincideEstadoCotejo(filas[1], 'sin-stock'), true)
+  assert.equal(coincideEstadoCotejo(filas[1], 'completo'), false)
+  assert.equal(coincideEstadoCotejo(filas[3], 'parcial'), true)
+  assert.equal(coincideEstadoCotejo(filas[0], 'completo'), true)
+  assert.equal(coincideEstadoCotejo(filas[2], 'surtidos'), true)
+  assert.equal(coincideEstadoCotejo(filas[0], 'surtidos'), false)
+  assert.equal(coincideEstadoCotejo(filas[4], 'sin-surtir'), true)
+  assert.equal(coincideEstadoCotejo(filas[4], 'sin-stock'), false)
 })

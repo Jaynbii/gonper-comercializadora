@@ -42,6 +42,36 @@ export function clasificarStock(
   return 'disponible'
 }
 
+// Cada predicado es una sola condición: filtrarInventario es la
+// composición de los tres (Fase 4; antes era una sola función con
+// CRAP 13.0).
+export function coincideTermino(
+  producto: ProductoInventario,
+  termino: string,
+): boolean {
+  if (!termino) return true
+  const nombre = normalizarTexto(producto.nombre)
+  const sku = normalizarTexto(producto.sku)
+  return nombre.includes(termino) || sku.includes(termino)
+}
+
+export function coincideCategoria(
+  producto: ProductoInventario,
+  categoriaId: string,
+): boolean {
+  return categoriaId === 'todas' || producto.categoria_id === categoriaId
+}
+
+export function coincideStock(
+  producto: ProductoInventario,
+  filtroStock: FiltroStock,
+): boolean {
+  if (filtroStock === 'todos') return true
+  const actual = Number(producto.stock_actual) || 0
+  const minimo = Number(producto.stock_minimo) || 0
+  return clasificarStock(actual, minimo) === filtroStock
+}
+
 // Filtra el catálogo por término de búsqueda (sin acentos ni mayúsculas), categoría y estado de stock; no muta la lista original.
 export function filtrarInventario<T extends ProductoInventario>(
   productos: T[],
@@ -55,25 +85,10 @@ export function filtrarInventario<T extends ProductoInventario>(
   const categoriaId = filtros.categoriaId ?? 'todas'
   const filtroStock = filtros.filtroStock ?? 'todos'
 
-  return productos.filter((producto) => {
-    if (
-      termino &&
-      !normalizarTexto(producto.nombre).includes(termino) &&
-      !normalizarTexto(producto.sku).includes(termino)
-    ) {
-      return false
-    }
-
-    if (categoriaId !== 'todas' && producto.categoria_id !== categoriaId) {
-      return false
-    }
-
-    if (filtroStock !== 'todos') {
-      const actual = Number(producto.stock_actual) || 0
-      const minimo = Number(producto.stock_minimo) || 0
-      if (clasificarStock(actual, minimo) !== filtroStock) return false
-    }
-
-    return true
-  })
+  return productos.filter(
+    (producto) =>
+      coincideTermino(producto, termino) &&
+      coincideCategoria(producto, categoriaId) &&
+      coincideStock(producto, filtroStock),
+  )
 }

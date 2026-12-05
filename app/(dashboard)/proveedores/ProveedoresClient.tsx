@@ -36,6 +36,7 @@ import {
   type HuecoProveedor,
 } from '@/utils/huecosProveedor'
 import { normalizarTexto } from '@/utils/normalizarTexto'
+import { esPrecioValido } from '@/utils/precioValido'
 
 type Producto = { id: string; nombre: string; sku: string }
 
@@ -293,6 +294,14 @@ export default function ProveedoresClient({
     e.preventDefault()
     if (!proveedorActivo || !productoSeleccionado || !nuevoPrecio) return
 
+    // Un precio solo es válido si es mayor a 0 (mismo criterio que
+    // detectarHuecos): antes este formulario no validaba nada y el 0
+    // se colaba al servidor.
+    if (!esPrecioValido(parseFloat(nuevoPrecio))) {
+      setErrorMsgProducto('Ingresa un precio mayor a 0.')
+      return
+    }
+
     setIsAddingProduct(true)
     setErrorMsgProducto('')
 
@@ -345,15 +354,16 @@ export default function ProveedoresClient({
     setErrorPrecio('')
   }
 
-  // Precio negativo o no numérico se rechaza aquí con mensaje
-  // amigable, antes de pegarle al servidor.
+  // Precio no válido (0, negativo o no numérico) se rechaza aquí
+  // con mensaje amigable, antes de pegarle al servidor: el criterio
+  // es el mismo que en el resto del sistema (mayor a 0).
   const guardarPrecio = async (relacion: RelacionProducto) => {
     if (!proveedorActivo) return
 
     const precio = Number(precioEdicion)
 
-    if (!Number.isFinite(precio) || precio < 0) {
-      setErrorPrecio('Ingresa un precio válido.')
+    if (!esPrecioValido(precio)) {
+      setErrorPrecio('Ingresa un precio mayor a 0.')
       return
     }
 
@@ -438,7 +448,7 @@ export default function ProveedoresClient({
     }
     // Un hueco solo se cierra con precio mayor a 0: precio 0
     // seguiría siendo hueco (detectarHuecos exige > 0).
-    if (!precioTexto || !Number.isFinite(precio) || precio <= 0) {
+    if (!precioTexto || !esPrecioValido(precio)) {
       setErrorHueco((prev) => ({
         ...prev,
         [hueco.productoId]: 'Escribe un precio mayor a 0.',

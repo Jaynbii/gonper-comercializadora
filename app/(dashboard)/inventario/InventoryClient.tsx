@@ -8,7 +8,7 @@ import { Package, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import Modal from '@/components/ui/Modal'
 import { crearProducto, actualizarProducto, eliminarProducto } from './actions'
 import { UNIDADES_COMUNES } from '@/utils/unidades'
-import { filtrarInventario, type FiltroStock } from '@/utils/inventario'
+import { filtrarInventario, clasificarStock, type FiltroStock } from '@/utils/inventario'
 
 type Producto = {
   id: string
@@ -51,18 +51,21 @@ function nombreCategoria(producto: Producto) {
   return categoria?.nombre || 'Sin categoría'
 }
 
-// Misma clasificación que clasificarStock en utils/inventario (la
-// que usa el filtro): el stock en el mínimo ya es alerta, no solo
-// por debajo de él. Si cambia un umbral, cambia en los dos sitios.
+// La etiqueta se pinta desde clasificarStock (utils/inventario):
+// esto es solo el adaptador a { etiqueta, badge } — los umbrales
+// viven en un solo sitio (Fase 4; antes estaban duplicados aquí y
+// en el util, y si cambiaba uno, el otro se quedaba viejo).
 function estadoStock(actual: number, minimo: number) {
-  if (actual <= 0) {
+  const clase = clasificarStock(actual, minimo)
+
+  if (clase === 'sin') {
     return {
       etiqueta: 'Agotado',
       badge: 'border-gonper-danger-border bg-gonper-danger-bg text-gonper-danger',
     }
   }
 
-  if (actual <= minimo) {
+  if (clase === 'bajo') {
     return {
       etiqueta: 'Bajo mínimo',
       badge:

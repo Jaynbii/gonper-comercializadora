@@ -3,6 +3,7 @@
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { eliminarYRevalidar } from '../accionesComunes'
+import { esPrecioValido } from '@/utils/precioValido'
 
 export async function crearProveedor(formData: FormData) {
   const supabase = await createClient()
@@ -65,6 +66,11 @@ export async function eliminarProveedor(id: string) {
 // --- GESTIÓN DE PRECIOS (RELACIÓN) ---
 
 export async function asignarPrecioAProducto(proveedorId: string, productoId: string, precio: number) {
+  // Guarda del servidor (el cliente se puede saltar): el precio debe
+  // ser mayor a 0, el mismo criterio que en el cliente y en
+  // detectarHuecos.
+  if (!esPrecioValido(precio)) return { error: 'El precio debe ser mayor a 0.' }
+
   const supabase = await createClient()
   
   const { data: productoExiste } = await supabase.from('productos').select('id').eq('id', productoId).single()
@@ -89,6 +95,9 @@ export async function asignarPrecioAProducto(proveedorId: string, productoId: st
 }
 
 export async function actualizarPrecioProducto(idRelacion: string, nuevoPrecio: number) {
+  // Misma guarda que en asignarPrecioAProducto: el 0 no es precio.
+  if (!esPrecioValido(nuevoPrecio)) return { error: 'El precio debe ser mayor a 0.' }
+
   const supabase = await createClient()
   const { error } = await supabase.from('producto_proveedores').update({ precio_unitario: nuevoPrecio }).eq('id', idRelacion)
   if (error) return { error: error.message }

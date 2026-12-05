@@ -40,6 +40,33 @@ export const FILTROS_COTEJO: { id: FiltroCotejo; etiqueta: string }[] = [
   { id: 'sin-surtir', etiqueta: 'Sin surtir' },
 ]
 
+// Cada predicado es una sola condición: filtrarCotejo es la
+// composición de los dos (Fase 4; antes era una sola función con
+// CRAP 10.0).
+export function coincideTextoCotejo(fila: FilaCotejo, texto: string): boolean {
+  if (texto === '') return true
+  const nombre = normalizarTexto(fila.nombre)
+  const sku = normalizarTexto(fila.sku)
+  return nombre.includes(texto) || sku.includes(texto)
+}
+
+export function coincideEstadoCotejo(fila: FilaCotejo, filtro: FiltroCotejo): boolean {
+  switch (filtro) {
+    case 'todos':
+      return true
+    case 'sin-stock':
+      return fila.estado === 'sin-stock'
+    case 'parcial':
+      return fila.estado === 'parcial'
+    case 'completo':
+      return fila.estado === 'completo'
+    case 'surtidos':
+      return fila.surtido > 0
+    case 'sin-surtir':
+      return fila.estado === 'sin-surtir'
+  }
+}
+
 // Filtra las filas del cotejo por texto (nombre o SKU) y por estado.
 // El filtro "Surtidos" muestra solo los artículos con algo entregado.
 export function filtrarCotejo(
@@ -48,25 +75,9 @@ export function filtrarCotejo(
   filtro: FiltroCotejo,
 ): FilaCotejo[] {
   const texto = normalizarTexto(busqueda)
-  return filas.filter((fila) => {
-    if (texto !== '') {
-      const nombre = normalizarTexto(fila.nombre)
-      const sku = normalizarTexto(fila.sku)
-      if (!nombre.includes(texto) && !sku.includes(texto)) return false
-    }
-    switch (filtro) {
-      case 'todos':
-        return true
-      case 'sin-stock':
-        return fila.estado === 'sin-stock'
-      case 'parcial':
-        return fila.estado === 'parcial'
-      case 'completo':
-        return fila.estado === 'completo'
-      case 'surtidos':
-        return fila.surtido > 0
-      case 'sin-surtir':
-        return fila.estado === 'sin-surtir'
-    }
-  })
+  return filas.filter(
+    (fila) =>
+      coincideTextoCotejo(fila, texto) &&
+      coincideEstadoCotejo(fila, filtro),
+  )
 }

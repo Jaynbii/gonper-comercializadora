@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 
 import {
   clasificarStock,
+  coincideCategoria,
+  coincideStock,
+  coincideTermino,
   filtrarInventario,
   type ProductoInventario,
 } from './inventario.ts'
@@ -76,4 +79,32 @@ test('filtros se combinan con la búsqueda por nombre/SKU', () => {
 
 test('sin filtros devuelve todo', () => {
   assert.equal(filtrarInventario(productos, {}).length, 5)
+})
+
+// Predicados extraídos de filtrarInventario (Fase 4): la función
+// quedó como composición de los tres, sin cambiar el resultado.
+test('coincideTermino: vacío no filtra; busca por nombre o SKU sin acentos', () => {
+  const escoba = productos[0]
+  assert.equal(coincideTermino(escoba, ''), true)
+  assert.equal(coincideTermino(escoba, 'escoba'), true)
+  assert.equal(coincideTermino(escoba, 'art0001'), true)
+  assert.equal(coincideTermino(escoba, 'jabon'), false)
+  // Sin acentos: 'Jabón' se encuentra con 'jabon'.
+  assert.equal(coincideTermino(productos[2], 'jabon'), true)
+})
+
+test('coincideCategoria: "todas" no filtra; null solo aparece en "todas"', () => {
+  assert.equal(coincideCategoria(productos[0], 'todas'), true)
+  assert.equal(coincideCategoria(productos[0], 'cat-limpieza'), true)
+  assert.equal(coincideCategoria(productos[0], 'cat-papel'), false)
+  assert.equal(coincideCategoria(productos[4], 'cat-limpieza'), false)
+})
+
+test('coincideStock: usa la misma clasificación que el filtro', () => {
+  assert.equal(coincideStock(productos[0], 'todos'), true)
+  assert.equal(coincideStock(productos[1], 'sin'), true)
+  assert.equal(coincideStock(productos[1], 'bajo'), false)
+  assert.equal(coincideStock(productos[2], 'bajo'), true)
+  assert.equal(coincideStock(productos[3], 'bajo'), true)
+  assert.equal(coincideStock(productos[4], 'disponible'), true)
 })
