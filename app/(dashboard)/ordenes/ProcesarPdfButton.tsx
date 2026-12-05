@@ -436,7 +436,12 @@ export default function ProcesarPdfButton({
                 resultadoIa = previo
                 setMetodoLectura('ia')
               }
-            } catch {
+            } catch (error) {
+              // La caché de la IA quedó inválida (p. ej. JSON de una
+              // versión vieja): se descarta y se relee como si no
+              // existiera. El fallo queda registrado en vez de
+              // desaparecer en silencio.
+              console.warn('Caché de IA inválido, se relee:', error)
               resultadoIa = null
             }
           }
@@ -444,7 +449,13 @@ export default function ProcesarPdfButton({
           if (!resultadoIa) {
             setStatusMsg('Leyendo la foto con IA...')
             const conIa = await extraerItemsConGemini(pdfPath).catch(
-              () => null,
+              (error) => {
+                // Si Gemini falla (red, clave, 503), se sigue con
+                // Tesseract como siempre; el fallo queda registrado
+                // en vez de desaparecer.
+                console.warn('Gemini no leyó la foto, se usa Tesseract:', error)
+                return null
+              },
             )
             if (conIa && conIa.items.length > 0) {
               resultadoIa = conIa

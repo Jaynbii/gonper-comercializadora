@@ -45,6 +45,9 @@ export default function FaltantesStat({
         fecha: new Date(),
       })
     } catch {
+      // El fallo es local (generar el PDF) y se muestra al usuario;
+      // no se relanza para no romper la vista ni se registra, porque
+      // no hay nada del servidor que diagnosticar.
       setErrorPdf('No se pudo generar el PDF. Vuelve a intentarlo.')
     } finally {
       setExportandoPdf(false)

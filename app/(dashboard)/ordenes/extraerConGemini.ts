@@ -80,7 +80,10 @@ export async function extraerItemsConGemini(pdfPath: string) {
         signal: AbortSignal.timeout(30_000),
       },
     )
-  } catch {
+  } catch (error) {
+    // Timeout o red: el llamador usa Tesseract; el fallo queda
+    // registrado en vez de desaparecer.
+    console.warn('Gemini no respondió al leer la foto:', error)
     return null
   }
 

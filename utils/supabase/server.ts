@@ -58,7 +58,11 @@ export async function esUsuarioAdmin(
       .eq('id', user.id)
       .single()
     return (perfil as { rol?: string } | null)?.rol === 'admin'
-  } catch {
+  } catch (error) {
+    // Fail-closed: ante cualquier fallo se niega admin (nunca se
+    // concede por defecto). El fallo queda registrado en vez de
+    // ser invisible.
+    console.error('No se pudo comprobar si el usuario es admin:', error)
     return false
   }
 }
