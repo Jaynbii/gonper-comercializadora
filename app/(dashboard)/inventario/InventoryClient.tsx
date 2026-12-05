@@ -1,5 +1,8 @@
 'use client'
 
+// Catálogo de productos (Fase 3, 2026-12-04): lista, alta, edición
+// y borrado. El precio NO vive aquí: lo manda el proveedor (ver
+// Proveedores) y en Inventario solo se duplicaba.
 import { useState } from 'react'
 import { Package, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import Modal from '@/components/ui/Modal'
@@ -16,12 +19,16 @@ type Producto = {
   // (producto_proveedores) y en Inventario solo se duplicaba.
   // La columna sigue en la base de datos; aquí ya no se muestra
   // ni se edita.
+  // number o string porque Supabase devuelve numeric como cadena;
+  // al mostrar se convierte con Number().
   stock_actual: number | string
   stock_minimo: number | string
   categoria_id: string | null
   categorias?: { nombre?: string } | { nombre?: string }[] | null
 }
 
+// Máximo 2 decimales: el stock puede ser fraccionario (kilos,
+ // litros) pero nunca necesita más precisión.
 const numero = new Intl.NumberFormat('es-MX', {
   maximumFractionDigits: 2,
 })
@@ -33,6 +40,9 @@ const FILTROS_STOCK: { id: FiltroStock; etiqueta: string }[] = [
   { id: 'disponible', etiqueta: 'Disponible' },
 ]
 
+// La categoría puede venir como objeto o como arreglo: sin tipos
+// generados, Supabase devuelve el join uno-a-uno como arreglo y
+// se toma el primero (mismo patrón que normalizarProveedores).
 function nombreCategoria(producto: Producto) {
   const categoria = Array.isArray(producto.categorias)
     ? producto.categorias[0]
@@ -41,6 +51,9 @@ function nombreCategoria(producto: Producto) {
   return categoria?.nombre || 'Sin categoría'
 }
 
+// Misma clasificación que clasificarStock en utils/inventario (la
+// que usa el filtro): el stock en el mínimo ya es alerta, no solo
+// por debajo de él. Si cambia un umbral, cambia en los dos sitios.
 function estadoStock(actual: number, minimo: number) {
   if (actual <= 0) {
     return {
@@ -84,15 +97,25 @@ export default function InventoryClient({
   const [errorMsg, setErrorMsg] = useState('')
   const [errorEliminar, setErrorEliminar] = useState('')
 
+  // Con filtros activos el encabezado dice 'X de Y': que se vea
+  // cuántos productos esconde el filtro.
   const hayFiltrosActivos =
     busqueda.trim() !== '' || categoriaFiltro !== 'todas' || filtroStock !== 'todos'
 
+  // Toda la lógica de filtrado vive en utils/inventario (probable
+  // sin renderizar): aquí solo se llama con los tres filtros.
+  // Y esta pantalla NO copia la lista en estado local: renderiza
+  // directo de los props, así que tras guardar el revalidatePath
+  // del servidor ya actualiza la vista sin parche manual (distinto
+  // de Proveedores, que sí copia la lista en useState).
   const productosFiltrados = filtrarInventario(productosIniciales, {
     termino: busqueda,
     categoriaId: categoriaFiltro,
     filtroStock,
   })
 
+  // El modal se reutiliza para crear y editar: cada apertura parte
+  // limpia (sin el error ni el envío de la vez anterior).
   const abrirCrear = () => {
     setProductoAEditar(null)
     setErrorMsg('')
@@ -107,6 +130,8 @@ export default function InventoryClient({
     setIsModalOpen(true)
   }
 
+  // No se cierra mientras guarda o elimina: la respuesta del
+  // servidor llegaría sin modal que la muestre.
   const cerrarEdicion = () => {
     if (isSubmitting) return
     setIsModalOpen(false)
@@ -145,6 +170,9 @@ export default function InventoryClient({
     setIsDeleting(true)
     setErrorEliminar('')
 
+    // El borrado lo valida el servidor: si el producto está en una
+    // o más requisiciones, la acción devuelve el error y la lista
+    // no cambia.
     const result = await eliminarProducto(productoAEliminar.id)
 
     if (result?.error) {
@@ -157,6 +185,8 @@ export default function InventoryClient({
     setIsDeleting(false)
   }
 
+  // 295 × 4px = 1180px (Tailwind v4, forma corta): el mismo ancho
+  // que el resto del dashboard (max-w-[1180px]).
   return (
     <div className="mx-auto max-w-295 pb-6">
       <header className="flex items-end justify-between gap-4">
@@ -210,7 +240,10 @@ export default function InventoryClient({
           />
         </div>
 
-        {/* Filtros por stock y por categoría (se combinan con la búsqueda) */}
+        {/* Filtros por stock y por categoría (se combinan con la
+            búsqueda). Las filas hacen scroll horizontal sin barra
+            visible: las categorías no caben en el teléfono y no
+            deben empujar la lista hacia abajo. */}
         <div className="mt-3 space-y-2">
         <div
           className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -276,7 +309,9 @@ export default function InventoryClient({
       </div>
       </div>
 
-      {/* Vista móvil */}
+      {/* Vista móvil: tarjetas en el teléfono (la app se usa en
+          móvil) y tabla en escritorio; mismo contenido y mismo
+          orden. */}
       <div className="mt-4 grid grid-cols-1 gap-3 md:hidden">
         {productosFiltrados.map((producto) => {
           const actual = Number(producto.stock_actual)
@@ -488,6 +523,9 @@ export default function InventoryClient({
           </>
         }
       >
+        {/* La key reinicia el formulario al abrir: defaultValue solo
+            aplica al montar, y sin key el modal mostraría los datos
+            del producto anterior. */}
         <form
           id="producto-form"
           key={`${productoAEditar?.id ?? 'nuevo'}-${isModalOpen ? 'abierto' : 'cerrado'}`}
@@ -496,6 +534,10 @@ export default function InventoryClient({
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
+              {/* El SKU lo genera el servidor (ARTXXXX) y es
+                  inmutable: es la identidad del producto en
+                  requisiciones y compras, por eso aquí solo se
+                  lee y nunca se escribe. */}
               <label className="field-label" htmlFor="sku">
                 SKU (Automático)
               </label>
@@ -509,6 +551,11 @@ export default function InventoryClient({
             </div>
 
             <div>
+              {/* El stock se corrige a mano tras conteo físico: el
+                  servidor registra el cambio como movimiento AJUSTE
+                  para que el historial cuadre (doble inventario,
+                  Alex 2026-12-01). El stock inicial que se escriba
+                  al crear queda como ENTRADA. */}
               <label className="field-label" htmlFor="stock_actual">
                 Stock actual
               </label>
@@ -556,6 +603,10 @@ export default function InventoryClient({
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
+              {/* Sugerencias, no lista cerrada: la unidad debe
+                  escribirse igual que en el proveedor; si cada
+                  quien escribe distinto (KILO vs KILOGRAMO), el
+                  cotejo no casa (verificado 2026-12-03). */}
               <label className="field-label" htmlFor="unidad_medida">
                 Unidad de medida
               </label>

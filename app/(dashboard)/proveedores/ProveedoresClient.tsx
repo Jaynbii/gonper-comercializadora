@@ -1,5 +1,9 @@
 'use client'
 
+// Directorio de proveedores (Fase 3, 2026-12-04): lista, alta y
+// edición, catálogo y precios por proveedor, y la sección de huecos
+// (productos sin proveedor o sin precio). El estado vive en local:
+// cada cambio exitoso se refleja a mano (ver nota sobre el estado).
 import { useMemo, useState } from 'react'
 import {
   Check,
@@ -35,6 +39,11 @@ import { normalizarTexto } from '@/utils/normalizarTexto'
 
 type Producto = { id: string; nombre: string; sku: string }
 
+// Vínculo concreto proveedor–producto con su precio. No es el
+// Relacion<T> genérico de utils/relaciones (Fase 2, 2026-12-04):
+// este tipo es el de la fila de producto_proveedores. El precio
+// es number o string porque Supabase devuelve numeric como cadena
+// y al mostrar se convierte con Number().
 type RelacionProducto = {
   id: string
   precio_unitario: number | string
@@ -46,9 +55,13 @@ type Proveedor = {
   nombre: string
   telefono: string | null
   correo: string | null
+  // Opcional porque la página puede traer el proveedor sin la
+  // relación (null del servidor); en el cliente siempre se trata
+  // como lista y se usa `|| []` (vacía si no hay productos).
   producto_proveedores?: RelacionProducto[]
 }
 
+// Pesos mexicanos: todos los precios del sistema son MXN.
 const moneda = new Intl.NumberFormat('es-MX', {
   style: 'currency',
   currency: 'MXN',
@@ -61,6 +74,11 @@ export default function ProveedoresClient({
   proveedoresIniciales: Proveedor[]
   catalogoProductos: Producto[]
 }) {
+  // El estado vive en DOS copias: la lista y el proveedor activo
+  // (el del modal de catálogo). revalidatePath refresca los props
+  // del servidor, pero useState se inicializa una sola vez, así
+  // que cada cambio exitoso se refleja a mano en los dos sitios:
+  // si solo se actualiza uno, la lista y el modal se contradicen.
   const [listaProveedores, setListaProveedores] = useState(proveedoresIniciales)
   const [busqueda, setBusqueda] = useState('')
 
@@ -101,6 +119,8 @@ export default function ProveedoresClient({
   const [guardandoHueco, setGuardandoHueco] = useState<string | null>(null)
   const [errorHueco, setErrorHueco] = useState<Record<string, string>>({})
 
+  // La búsqueda ignora acentos y mayúsculas (normalizarTexto):
+  // 'cafe' encuentra 'Café' y 'CAFE'.
   const termino = normalizarTexto(busqueda.trim())
 
   const proveedoresFiltrados = listaProveedores.filter((proveedor) =>
@@ -110,6 +130,10 @@ export default function ProveedoresClient({
   // Huecos: productos del catálogo sin vínculo con precio > 0.
   // Se deriva del estado local para que la fila desaparezca en
   // cuanto se guarda sin recargar la página.
+  // Se aplana proveedor → vínculo para trabajar por producto:
+  // detectarHuecos clasifica cada producto del catálogo, no cada
+  // proveedor. Un vínculo sin producto llega con productoId vacío
+  // y detectarHuecos lo ignora.
   const vinculosCrudos = useMemo(
     () =>
       listaProveedores.flatMap((proveedor) =>
@@ -129,6 +153,8 @@ export default function ProveedoresClient({
     [catalogoProductos, vinculosCrudos],
   )
 
+  // El modal se reutiliza para crear y editar: cada apertura parte
+  // limpia (sin el error ni el envío de la vez anterior).
   const abrirCrear = () => {
     setProveedorAEditar(null)
     setErrorMsg('')
@@ -143,6 +169,10 @@ export default function ProveedoresClient({
     setIsProveedorModalOpen(true)
   }
 
+  // No se cierra mientras guarda: la respuesta del servidor
+  // llegaría sin modal que la muestre y el guardado quedaría sin
+  // su confirmación visible. Los botones ya se deshabilitan; esto
+  // cubre el cierre por fuera (fondo o X).
   const cerrarProveedorModal = () => {
     if (isSubmitting) return
     setIsProveedorModalOpen(false)
@@ -169,6 +199,8 @@ export default function ProveedoresClient({
       return
     }
 
+    // Al editar se reordena por nombre: si Alex renombró el
+    // proveedor, la lista sigue alfabética sin recargar.
     if (proveedorAEditar) {
       const actualizado = {
         ...proveedorAEditar,
@@ -192,6 +224,9 @@ export default function ProveedoresClient({
       'proveedor' in result &&
       result.proveedor
     ) {
+      // La acción devuelve el proveedor sin la relación: se pone la
+      // lista vacía para que el contador de productos pinte 0 sin
+      // recargar (sin esto, `?.length` sería undefined).
       const nuevo: Proveedor = {
         ...(result.proveedor as Proveedor),
         producto_proveedores: [],
@@ -211,6 +246,8 @@ export default function ProveedoresClient({
     setIsDeletingProveedor(true)
     setErrorEliminar('')
 
+    // El borrado lo valida el servidor: si el proveedor tiene
+    // historial, la acción devuelve el error y la lista no cambia.
     const result = await eliminarProveedor(proveedorAEliminar.id)
 
     if (result?.error) {
@@ -227,6 +264,9 @@ export default function ProveedoresClient({
     setIsDeletingProveedor(false)
   }
 
+  // Un producto no se vincula dos veces al mismo proveedor: el
+  // servidor lo rechaza (único proveedor+producto) y aquí ni se
+  // ofrece en el buscador.
   const productosDisponibles = catalogoProductos.filter(
     (producto) =>
       !proveedorActivo?.producto_proveedores?.some(
@@ -234,6 +274,9 @@ export default function ProveedoresClient({
       ),
   )
 
+  // Se busca por nombre o por SKU: el SKU es el identificador del
+  // documento municipal y de la etiqueta, y a veces es lo único
+  // que se tiene a la mano.
   const productosFiltradosBusqueda = productosDisponibles.filter(
     (producto) =>
       normalizarTexto(producto.nombre).includes(normalizarTexto(busquedaProducto)) ||
@@ -294,12 +337,16 @@ export default function ProveedoresClient({
     setIsAddingProduct(false)
   }
 
+  // Se precarga el precio actual: editar es corregir, no volver a
+  // escribir el precio desde cero.
   const empezarEdicionPrecio = (relacion: RelacionProducto) => {
     setRelacionEditando(relacion.id)
     setPrecioEdicion(String(relacion.precio_unitario))
     setErrorPrecio('')
   }
 
+  // Precio negativo o no numérico se rechaza aquí con mensaje
+  // amigable, antes de pegarle al servidor.
   const guardarPrecio = async (relacion: RelacionProducto) => {
     if (!proveedorActivo) return
 
@@ -339,6 +386,9 @@ export default function ProveedoresClient({
     setIsUpdatingPrecio(false)
   }
 
+  // Quitar solo rompe el vínculo: el producto sigue en Inventario
+  // (el diálogo lo dice y el servidor solo borra la fila de
+  // producto_proveedores, no el producto).
   const handleQuitarProducto = async () => {
     if (!proveedorActivo || !relacionAEliminar) return
 
@@ -386,6 +436,8 @@ export default function ProveedoresClient({
       }))
       return
     }
+    // Un hueco solo se cierra con precio mayor a 0: precio 0
+    // seguiría siendo hueco (detectarHuecos exige > 0).
     if (!precioTexto || !Number.isFinite(precio) || precio <= 0) {
       setErrorHueco((prev) => ({
         ...prev,
@@ -397,6 +449,10 @@ export default function ProveedoresClient({
     setGuardandoHueco(hueco.productoId)
     setErrorHueco((prev) => ({ ...prev, [hueco.productoId]: '' }))
 
+    // TRAMPA: en huecos 'sin-precio' la elección NO es el proveedor:
+    // el select ofrece el id del vínculo existente
+    // (vinculo.relacionId), porque actualizarPrecioProducto trabaja
+    // sobre el vínculo, no sobre el proveedor.
     if (hueco.tipo === 'sin-proveedor') {
       const result = await asignarPrecioAProducto(
         eleccion,
@@ -458,6 +514,9 @@ export default function ProveedoresClient({
         return
       }
 
+      // El mismo proveedor vive en dos estados (lista y activo):
+      // el parche se aplica a los dos o la lista y el modal se
+      // contradicen (ver nota del estado local).
       const parchearPrecio = (proveedor: Proveedor): Proveedor => ({
         ...proveedor,
         producto_proveedores: (proveedor.producto_proveedores || []).map(
@@ -471,6 +530,9 @@ export default function ProveedoresClient({
       setProveedorActivo((prev) => (prev ? parchearPrecio(prev) : prev))
     }
 
+    // Se limpian la elección y el precio del hueco guardado: la
+    // fila desaparece sola al recalcularse los huecos, y no debe
+    // quedar texto elegido para otro producto.
     setEleccionHueco((prev) => ({ ...prev, [hueco.productoId]: '' }))
     setPrecioHueco((prev) => ({ ...prev, [hueco.productoId]: '' }))
     setGuardandoHueco(null)
@@ -525,6 +587,9 @@ export default function ProveedoresClient({
               Asigna el proveedor y el precio sin salir de aquí. Al guardar,
               el producto sale de esta lista.
             </p>
+            {/* La lista de huecos tiene altura tope con scroll propio:
+                con muchos huecos no debe empujar el directorio fuera
+                de la pantalla. */}
             <div className="mt-3 max-h-[440px] divide-y divide-gonper-border overflow-y-auto rounded-[8px] border border-gonper-border">
               {huecos.map((hueco) => (
                 <div key={hueco.productoId} className="px-4 py-3">
@@ -636,6 +701,8 @@ export default function ProveedoresClient({
         </div>
       </div>
 
+      {/* Doble vista, mismo contenido y mismo orden: tarjetas en el
+          teléfono (la app se usa en móvil) y tabla en escritorio. */}
       <div className="mt-4 grid grid-cols-1 gap-3 md:hidden">
         {proveedoresFiltrados.map((proveedor) => (
           <article key={proveedor.id} className="card min-w-0 p-4">
@@ -801,6 +868,8 @@ export default function ProveedoresClient({
         )}
       </div>
 
+      {/* En móvil el alta vive en el FAB; el botón del encabezado
+          solo aparece desde sm para no duplicarlo. */}
       <Fab
         label="Nuevo proveedor"
         onClick={abrirCrear}
@@ -841,6 +910,9 @@ export default function ProveedoresClient({
           </>
         }
       >
+        {/* La key reinicia el formulario al abrir: defaultValue solo
+            aplica al montar, y sin key el modal mostraría los datos
+            del proveedor anterior. */}
         <form
           id="proveedor-form"
           key={`${proveedorAEditar?.id ?? 'nuevo'}-${
@@ -901,6 +973,8 @@ export default function ProveedoresClient({
       <Modal
         open={!!proveedorActivo}
         onClose={() => {
+          // Al cerrar el catálogo se limpia la edición de precio y
+          // sus errores: si no, reaparecerían al abrir otro proveedor.
           setProveedorActivo(null)
           setRelacionEditando(null)
           setErrorPrecio('')
@@ -956,6 +1030,9 @@ export default function ProveedoresClient({
                         autoComplete="off"
                       />
 
+                      {/* La lista solo aparece con texto: sin filtro
+                          mostraría todo el catálogo (51 productos) y
+                          taparía el formulario. */}
                       {isDropdownOpen && busquedaProducto.trim().length > 0 && (
                         <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-52 overflow-y-auto rounded-[6px] border border-gonper-border bg-gonper-surface py-1 shadow-[0_18px_44px_-14px_rgba(27,26,24,0.24)]">
                           {productosFiltradosBusqueda.length > 0 ? (
@@ -991,6 +1068,10 @@ export default function ProveedoresClient({
                   )}
                 </div>
 
+                {/* Teclado decimal en el teléfono: los precios llevan
+                    centavos (step 0.01). min 0 es solo la barrera de
+                    la interfaz; la validación real está en
+                    guardarPrecio. */}
                 <div>
                   <label className="field-label" htmlFor="producto-precio">
                     Precio
