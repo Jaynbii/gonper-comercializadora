@@ -10,16 +10,17 @@
 // dryer) usaban el fallback 'Cliente sin asignar'; aquí el fallback
 // es parámetro opcional (por defecto 'Cliente desconocido') y la
 // entrada es `unknown`, así que un valor no-objeto o sin `nombre`
-// devuelve el fallback en vez de `undefined`.
+// devuelve el fallback en vez de `undefined`. El unwrap del
+// arreglo vive en `primeroRelacion` (relaciones.ts), no aquí.
+import { primeroRelacion, type Relacion } from './relaciones.ts'
+
 export const nombreCliente = (
   clientes: unknown,
   fallback = 'Cliente desconocido',
 ): string => {
-  const registro = Array.isArray(clientes) ? clientes[0] : clientes
-
-  if (!registro || typeof registro !== 'object') return fallback
-
-  const nombre = (registro as { nombre?: unknown }).nombre
+  const nombre = primeroRelacion(
+    clientes as Relacion<{ nombre?: unknown }>,
+  )?.nombre
 
   return typeof nombre === 'string' && nombre ? nombre : fallback
 }

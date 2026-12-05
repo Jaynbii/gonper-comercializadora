@@ -1,32 +1,32 @@
-import { createClient } from '@/utils/supabase/server'
+import PaginaLista from '@/components/ui/PaginaLista'
 import InventoryClient from './InventoryClient'
-import TransicionPagina from '@/components/ui/TransicionPagina'
 
-export default async function InventarioPage() {
-  const supabase = await createClient()
-
-  // 1. Traemos los productos con su categoría
-  const { data: productos, error } = await supabase
-    .from('productos')
-    .select(`*, categorias (nombre)`)
-    .order('nombre', { ascending: true })
-
-  // 2. Traemos todas las categorías para el select
-  const { data: categorias } = await supabase
-    .from('categorias')
-    .select('id, nombre')
-    .order('nombre', { ascending: true })
-
-  if (error) {
-    return <div className="p-8 text-red-500">Error al cargar el inventario</div>
-  }
-
+export default function InventarioPage() {
   return (
-    <TransicionPagina>
-    <InventoryClient 
-      productosIniciales={productos || []} 
-      categorias={categorias || []} 
+    <PaginaLista
+      mensajeError="Error al cargar el inventario"
+      cargar={async (supabase) => {
+        // 1. Traemos los productos con su categoría
+        const { data: productos, error } = await supabase
+          .from('productos')
+          .select(`*, categorias (nombre)`)
+          .order('nombre', { ascending: true })
+
+        // 2. Traemos todas las categorías para el select (su error
+        // se ignora, como antes: solo el de productos muestra error).
+        const { data: categorias } = await supabase
+          .from('categorias')
+          .select('id, nombre')
+          .order('nombre', { ascending: true })
+
+        return { datos: { productos, categorias }, error: error?.message ?? null }
+      }}
+      render={(datos) => (
+        <InventoryClient
+          productosIniciales={datos?.productos || []}
+          categorias={datos?.categorias || []}
+        />
+      )}
     />
-    </TransicionPagina>
   )
 }

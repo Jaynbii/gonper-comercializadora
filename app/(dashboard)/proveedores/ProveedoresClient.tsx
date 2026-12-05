@@ -35,7 +35,7 @@ import { normalizarTexto } from '@/utils/normalizarTexto'
 
 type Producto = { id: string; nombre: string; sku: string }
 
-type Relacion = {
+type RelacionProducto = {
   id: string
   precio_unitario: number | string
   productos: Producto | null
@@ -46,7 +46,7 @@ type Proveedor = {
   nombre: string
   telefono: string | null
   correo: string | null
-  producto_proveedores?: Relacion[]
+  producto_proveedores?: RelacionProducto[]
 }
 
 const moneda = new Intl.NumberFormat('es-MX', {
@@ -90,7 +90,7 @@ export default function ProveedoresClient({
   const [isDeletingProveedor, setIsDeletingProveedor] = useState(false)
   const [errorEliminar, setErrorEliminar] = useState('')
 
-  const [relacionAEliminar, setRelacionAEliminar] = useState<Relacion | null>(null)
+  const [relacionAEliminar, setRelacionAEliminar] = useState<RelacionProducto | null>(null)
   const [isRemovingProduct, setIsRemovingProduct] = useState(false)
   const [errorQuitar, setErrorQuitar] = useState('')
 
@@ -266,7 +266,7 @@ export default function ProveedoresClient({
     }
 
     if (result?.success && result.id) {
-      const nuevaRelacion: Relacion = {
+      const nuevaRelacion: RelacionProducto = {
         id: result.id,
         precio_unitario: parseFloat(nuevoPrecio),
         productos: productoSeleccionado,
@@ -294,13 +294,13 @@ export default function ProveedoresClient({
     setIsAddingProduct(false)
   }
 
-  const empezarEdicionPrecio = (relacion: Relacion) => {
+  const empezarEdicionPrecio = (relacion: RelacionProducto) => {
     setRelacionEditando(relacion.id)
     setPrecioEdicion(String(relacion.precio_unitario))
     setErrorPrecio('')
   }
 
-  const guardarPrecio = async (relacion: Relacion) => {
+  const guardarPrecio = async (relacion: RelacionProducto) => {
     if (!proveedorActivo) return
 
     const precio = Number(precioEdicion)
@@ -413,7 +413,7 @@ export default function ProveedoresClient({
         return
       }
 
-      const nuevaRelacion: Relacion = {
+      const nuevaRelacion: RelacionProducto = {
         id: result.id as string,
         precio_unitario: precio,
         productos: {

@@ -1,8 +1,7 @@
 import { createClient } from '@/utils/supabase/server'
 import ProveedoresClient from './ProveedoresClient'
 import TransicionPagina from '@/components/ui/TransicionPagina'
-
-type Relacion<T> = T | T[] | null
+import { primeroRelacion, type Relacion } from '@/utils/relaciones'
 
 type ProductoBase = { id: string; nombre: string; sku: string }
 
@@ -67,9 +66,7 @@ function normalizarProveedores(proveedores: ProveedorCrudo[] | null) {
     producto_proveedores: (proveedor.producto_proveedores || []).map(
       (relacion) => ({
         ...relacion,
-        productos: Array.isArray(relacion.productos)
-          ? relacion.productos[0] ?? null
-          : relacion.productos,
+        productos: primeroRelacion(relacion.productos),
       }),
     ),
   }))

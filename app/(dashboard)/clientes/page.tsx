@@ -1,22 +1,18 @@
-import { createClient } from '@/utils/supabase/server'
+import PaginaLista from '@/components/ui/PaginaLista'
 import ClientesClient from './ClientesClient'
-import TransicionPagina from '@/components/ui/TransicionPagina'
 
-export default async function ClientesPage() {
-  const supabase = await createClient()
-  
-  const { data: clientes, error } = await supabase
-    .from('clientes')
-    .select('*')
-    .order('nombre', { ascending: true })
-
-  if (error) {
-    return <div className="p-8 text-red-500">Error al cargar clientes</div>
-  }
-
+export default function ClientesPage() {
   return (
-    <TransicionPagina>
-      <ClientesClient clientesIniciales={clientes || []} />
-    </TransicionPagina>
+    <PaginaLista
+      mensajeError="Error al cargar clientes"
+      cargar={async (supabase) => {
+        const { data, error } = await supabase
+          .from('clientes')
+          .select('*')
+          .order('nombre', { ascending: true })
+        return { datos: data, error: error?.message ?? null }
+      }}
+      render={(clientes) => <ClientesClient clientesIniciales={clientes || []} />}
+    />
   )
 }
