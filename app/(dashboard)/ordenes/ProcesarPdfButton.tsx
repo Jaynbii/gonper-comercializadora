@@ -34,6 +34,7 @@ import {
   type ProductoCatalogo,
 } from '@/utils/vincularProductos'
 import { normalizarUnidad, UNIDADES_COMUNES } from '@/utils/unidades'
+import { seleccionInicial } from '@/utils/seleccionLectura'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`
 
@@ -283,6 +284,12 @@ export default function ProcesarPdfButton({
   // respaldo. Se muestra en el modal para que la prueba piloto se
   // pueda juzgar sin depender del mensaje transitorio de estado.
   const [metodoLectura, setMetodoLectura] = useState<'ia' | 'ocr' | null>(null)
+  // Líneas del documento que el parser no reconoció como artículos:
+  // se muestran en el modal para que el usuario vea qué se quedó
+  // fuera y lo agregue a mano si falta un artículo.
+  const [lineasNoReconocidas, setLineasNoReconocidas] = useState<string[]>(
+    [],
+  )
 
   const router = useRouter()
   const contadorFilas = useRef(0)
@@ -386,7 +393,7 @@ export default function ProcesarPdfButton({
     }
   }
 
-  const handleProcesar = async () => {
+  const handleProcesar = async (forzarRelectura = false) => {
     archivosLeidosEnSesion.add(pdfPath)
     setIsLoading(true)
     setStatusMsg('Iniciando lectura...')
@@ -394,6 +401,15 @@ export default function ProcesarPdfButton({
     setErrorRevision('')
     setItemsDetectados(null)
     setMetodoLectura(null)
+    setLineasNoReconocidas([])
+
+    // Relectura forzada (botón «Leer archivo»): se borran las cachés
+    // del texto y de la IA para que el reintento lea el documento de
+    // verdad en vez de devolver la lectura incompleta anterior.
+    if (forzarRelectura) {
+      cacheTexto.delete(pdfPath)
+      cacheTexto.delete(`ia:${pdfPath}`)
+    }
 
     try {
       let textoCompleto = cacheTexto.get(pdfPath) ?? ''
@@ -401,82 +417,102 @@ export default function ProcesarPdfButton({
         ReturnType<typeof procesarTextoOrden>
       > | null = null
 
+      // Gemini primero (fotos y PDFs): si la IA lee al menos un
+      // artículo, se usa su resultado ya cotejado. Si no puede (sin
+      // llave, 503, timeout, tope de 10/min, documento ilegible), se
+      // sigue con el flujo de siempre. El resultado de la IA se
+      // cachea igual que el texto para no volver a llamarla en la
+      // misma sesión.
+      const intentarLecturaIa = async (mensaje: string): Promise<boolean> => {
+        const cacheIa = cacheTexto.get(`ia:${pdfPath}`)
+        if (cacheIa) {
+          try {
+            const previo = JSON.parse(cacheIa) as Awaited<
+              ReturnType<typeof procesarTextoOrden>
+            >
+            if (previo.items.length > 0) {
+              resultadoIa = previo
+              setMetodoLectura('ia')
+              return true
+            }
+          } catch (error) {
+            // La caché de la IA quedó inválida (p. ej. JSON de una
+            // versión vieja): se descarta y se relee como si no
+            // existiera. El fallo queda registrado en vez de
+            // desaparecer en silencio.
+            console.warn('Caché de IA inválido, se relee:', error)
+            resultadoIa = null
+          }
+        }
+
+        setStatusMsg(mensaje)
+        const conIa = await extraerItemsConGemini(pdfPath).catch((error) => {
+          // Si Gemini falla (red, clave, 503), se sigue con el flujo
+          // normal; el fallo queda registrado en vez de desaparecer.
+          // En una sola línea: el pin de 4b lo busca así.
+          console.warn('Gemini no leyó la foto o el documento, se sigue con el flujo normal:', error)
+          return null
+        })
+        if (conIa && conIa.items.length > 0) {
+          resultadoIa = conIa
+          cacheTexto.set(`ia:${pdfPath}`, JSON.stringify(conIa))
+          setMetodoLectura('ia')
+          return true
+        }
+        return false
+      }
+
       if (!textoCompleto) {
         const esPDF = pdfPath.toLowerCase().endsWith('.pdf')
 
         if (esPDF) {
-          setStatusMsg('Buscando texto en el PDF...')
-          const extraido = await extraerTextoDelPDF(pdfPath)
+          // PDF: primero Gemini; si la IA no lee nada, se sigue con
+          // la capa de texto y los PDFs escaneados caen al OCR.
+          const leyoIa = await intentarLecturaIa(
+            'Leyendo el documento con IA...',
+          )
+          if (!leyoIa) {
+            setStatusMsg('Buscando texto en el PDF...')
+            const extraido = await extraerTextoDelPDF(pdfPath)
 
-          // Si el PDF tiene capa de texto y el parser reconoce filas, no se
-          // pasa por Tesseract. Los PDFs escaneados caen al OCR.
-          if (
-            extraido.success &&
-            parseRequisicion(extraido.textoExtraido).items.length > 0
-          ) {
-            textoCompleto = extraido.textoExtraido
-          } else {
-            setMetodoLectura('ocr')
-            const fileUrl = await obtenerUrlParaOCR(pdfPath)
-            textoCompleto = await leerPdfConOcr(fileUrl)
-          }
-        } else {
-          // Foto: primero la lee Gemini (si está configurada) y el
-          // resultado ya viene cotejado con el catálogo; si la IA no
-          // está disponible o no lee nada, se sigue con Tesseract
-          // como siempre. El resultado de la IA se cachea igual que
-          // el texto para no volver a llamarla en la misma sesión.
-          const cacheIa = cacheTexto.get(`ia:${pdfPath}`)
-          if (cacheIa) {
-            try {
-              const previo = JSON.parse(cacheIa) as Awaited<
-                ReturnType<typeof procesarTextoOrden>
-              >
-              if (previo.items.length > 0) {
-                resultadoIa = previo
-                setMetodoLectura('ia')
-              }
-            } catch (error) {
-              // La caché de la IA quedó inválida (p. ej. JSON de una
-              // versión vieja): se descarta y se relee como si no
-              // existiera. El fallo queda registrado en vez de
-              // desaparecer en silencio.
-              console.warn('Caché de IA inválido, se relee:', error)
-              resultadoIa = null
-            }
-          }
-
-          if (!resultadoIa) {
-            setStatusMsg('Leyendo la foto con IA...')
-            const conIa = await extraerItemsConGemini(pdfPath).catch(
-              (error) => {
-                // Si Gemini falla (red, clave, 503), se sigue con
-                // Tesseract como siempre; el fallo queda registrado
-                // en vez de desaparecer.
-                console.warn('Gemini no leyó la foto, se usa Tesseract:', error)
-                return null
-              },
-            )
-            if (conIa && conIa.items.length > 0) {
-              resultadoIa = conIa
-              cacheTexto.set(`ia:${pdfPath}`, JSON.stringify(conIa))
-              setMetodoLectura('ia')
+            // Si el PDF tiene capa de texto y el parser reconoce filas, no se
+            // pasa por Tesseract. Los PDFs escaneados caen al OCR.
+            if (
+              extraido.success &&
+              parseRequisicion(extraido.textoExtraido).items.length > 0
+            ) {
+              textoCompleto = extraido.textoExtraido
             } else {
               setMetodoLectura('ocr')
               const fileUrl = await obtenerUrlParaOCR(pdfPath)
-              textoCompleto = await leerImagenConOcr(fileUrl)
+              textoCompleto = await leerPdfConOcr(fileUrl)
             }
+          }
+        } else {
+          // Foto: primero la lee Gemini y el resultado ya viene
+          // cotejado con el catálogo; si la IA no está disponible o
+          // no lee nada, se sigue con Tesseract como siempre.
+          const leyoIa = await intentarLecturaIa('Leyendo la foto con IA...')
+          if (!leyoIa) {
+            setMetodoLectura('ocr')
+            const fileUrl = await obtenerUrlParaOCR(pdfPath)
+            textoCompleto = await leerImagenConOcr(fileUrl)
           }
         }
 
         if (textoCompleto.trim()) cacheTexto.set(pdfPath, textoCompleto)
       }
 
-      let result = resultadoIa
+      // resultadoIa se asigna dentro de intentarLecturaIa (cierre):
+      // TypeScript no sigue esas asignaciones, así que el tipo va
+      // explícito en vez de inferido (si no, lo angosta a null).
+      let result: Awaited<ReturnType<typeof procesarTextoOrden>> | null =
+        resultadoIa
       if (!result) {
         setStatusMsg('Cotejando con el catálogo...')
         result = await procesarTextoOrden(textoCompleto)
       }
+      setLineasNoReconocidas(result.lineasNoReconocidas ?? [])
 
       const detectados: ItemDetectado[] = result.items.map((item) => ({
         key: nuevaLlave(),
@@ -497,11 +533,12 @@ export default function ProcesarPdfButton({
       }
 
       setItemsDetectados(detectados)
-      setSeleccionados(
-        new Set(
-          detectados.filter((item) => item.existe_en_bd).map((item) => item.key),
-        ),
-      )
+      // Todas las filas detectadas empiezan seleccionadas, también las
+      // nuevas sin vincular: Confirmar solo guarda las seleccionadas
+      // y el bloqueo ya impide confirmar una seleccionada sin
+      // registrar, así que la fila nueva se registra en vez de
+      // perderse en silencio.
+      setSeleccionados(seleccionInicial(detectados))
     } catch (error) {
       console.error(error)
       setErrorProceso('Error al procesar: ' + mensajeDeError(error))
@@ -957,6 +994,7 @@ export default function ProcesarPdfButton({
     try {
       await guardarItemsEnOrden(ordenId, itemsParaGuardar)
       setItemsDetectados(null)
+      setLineasNoReconocidas([])
       // No dejar al usuario en la lista sin saber qué sigue: llevarlo
       // al detalle de la requisición, donde ve el cotejo y puede
       // surtir o ir a Compras por lo que falta. El detalle mismo,
@@ -1004,7 +1042,7 @@ export default function ProcesarPdfButton({
       >
         <button
           type="button"
-          onClick={handleProcesar}
+          onClick={() => void handleProcesar(true)}
           disabled={isLoading || isSaving}
           className={
             grande
@@ -1050,6 +1088,7 @@ export default function ProcesarPdfButton({
         onClose={() => {
           if (isSaving) return
           setItemsDetectados(null)
+          setLineasNoReconocidas([])
           setErrorRevision('')
         }}
         title="Revisa los artículos"
@@ -1078,6 +1117,7 @@ export default function ProcesarPdfButton({
               onClick={() => {
                 if (isSaving) return
                 setItemsDetectados(null)
+                setLineasNoReconocidas([])
                 setErrorRevision('')
               }}
               disabled={isSaving}
@@ -1150,6 +1190,28 @@ export default function ProcesarPdfButton({
                 </>
               )}
             </p>
+          )}
+
+          {/* Líneas que el lector no reconoció como artículos: si el
+              documento trae 10 artículos y aquí hay renglones, falta
+              algo — se revisan en el documento y se agregan a mano. */}
+          {lineasNoReconocidas.length > 0 && (
+            <div className="mb-3 rounded-md border border-gonper-warning-border bg-gonper-warning-bg px-3 py-2 text-[12.5px] leading-relaxed text-gonper-warning">
+              <p className="font-semibold">
+                {lineasNoReconocidas.length}{' '}
+                {lineasNoReconocidas.length === 1
+                  ? 'línea no se pudo leer'
+                  : 'líneas no se pudieron leer'}
+                : revísalas en el documento y agrega a mano lo que falte.
+              </p>
+              <ul className="mt-1 list-disc pl-4">
+                {lineasNoReconocidas.map((linea, indice) => (
+                  <li key={indice} className="break-words">
+                    {linea}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">

@@ -1,16 +1,17 @@
 import type { ItemRequisicion } from './requisicion.ts'
+import { parseCantidad } from './requisicion.ts'
 import { normalizarUnidad, UNIDADES_COMUNES } from './unidades.ts'
 
-// Lectura de fotos de requisiciones con Gemini (gemini-3.5-flash-lite).
-// El modelo lee la imagen directamente y devuelve los artículos en
-// JSON; este módulo solo arma el cuerpo de la petición y valida la
-// respuesta. La llamada a la API vive en el Server Action
+// Lectura de requisiciones con Gemini (gemini-3.5-flash-lite).
+// El modelo lee el documento directamente (foto o PDF) y devuelve los
+// artículos en JSON; este módulo solo arma el cuerpo de la petición y
+// valida la respuesta. La llamada a la API vive en el Server Action
 // extraerItemsConGemini (procesarTexto.ts), donde está la llave.
 
-export const PROMPT_EXTRACCION_REQUISICION = `Eres un lector de requisiciones de compra del municipio de Mazatlán. La imagen es una foto o escaneo de una requisición (tabla o lista de artículos). Extrae SOLO los artículos solicitados.
+export const PROMPT_EXTRACCION_REQUISICION = `Eres un lector de requisiciones de compra del municipio de Mazatlán. El documento es una foto, un escaneo o un PDF de una requisición (tabla o lista de artículos). Extrae SOLO los artículos solicitados.
 
 Devuelve ÚNICAMENTE un objeto JSON válido, sin texto adicional, con esta forma exacta:
-{"items":[{"codigo_pdf":"código tal como aparece, o cadena vacía si no se ve","cantidad":número,"unidad":"una de ${UNIDADES_COMUNES.join(', ')}, según se vea en la imagen, o PIEZA si no hay","descripcion_pdf":"nombre del artículo en MAYÚSCULAS"}]}
+{"items":[{"codigo_pdf":"código tal como aparece, o cadena vacía si no se ve","cantidad":número,"unidad":"una de ${UNIDADES_COMUNES.join(', ')}, según se vea en el documento, o PIEZA si no hay","descripcion_pdf":"nombre del artículo en MAYÚSCULAS"}]}
 
 Reglas:
 - cantidad como número; las fracciones (½, 1/4) como decimal (0.5, 0.25).
@@ -20,7 +21,7 @@ Reglas:
 - Si un artículo se lee a medias, inclúyelo con lo que se alcance a leer.
 - Si no hay artículos legibles, devuelve {"items":[]}.`
 
-// Arma el cuerpo de la petición a la API de Gemini: prompt de extracción más la imagen en base64, con respuesta JSON forzada y temperatura 0.
+// Arma el cuerpo de la petición a la API de Gemini: prompt de extracción más el documento en base64 (foto o PDF), con respuesta JSON forzada y temperatura 0.
 export function construirCuerpoGemini(mimeType: string, datosBase64: string) {
   return {
     contents: [
@@ -75,7 +76,12 @@ export function parsearRespuestaGemini(texto: string): ItemRequisicion[] {
       .trim()
     if (!descripcion) continue
 
-    const cantidad = Number(fila.cantidad)
+    // La cantidad puede venir como número o como texto ("6,00" si el
+    // modelo la devuelve con coma decimal): parseCantidad entiende
+    // la coma en ambos casos, Number no (da NaN y la fila se
+    // descartaba en silencio). Sin ?? : String(null) es 'null' y
+    // parseCantidad lo descarta igual que un texto no numérico.
+    const cantidad = parseCantidad(String(fila.cantidad))
     if (!Number.isFinite(cantidad) || cantidad <= 0) continue
 
     items.push({

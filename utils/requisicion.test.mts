@@ -806,3 +806,45 @@ test('recupera el 5 leído como S con viñeta real o con la "e" pegada', () => {
     assert.equal(items[0].descripcion_pdf, 'CEPILLOS DE MANGO LARGO')
   }
 })
+
+// El OCR junta dos filas en una sola línea (se pierde el salto entre
+// renglones): la segunda fila desaparecía sin dejar rastro porque el
+// regex se quedaba con la primera y el resto se cortaba como precio.
+// Fix lectura (5 dic 2026): se parte la línea antes del segundo inicio
+// de fila para que ambas se lean.
+test('parte una línea del OCR que trae dos filas juntas', () => {
+  const { items, lineasNoReconocidas } = parseRequisicion(
+    [
+      'CODIGO CANTIDAD UNIDAD DESCRIPCION DEL ARTICULO O SERVICIO PRECIO IMPORTE',
+      '17414 150.00 PIEZA ESCOBA DE ESPIGA 127.60 19,140.00',
+      '37072 100.00 PIEZA RECOGEDOR DE LAMINA REFORZADA 75.40 7,540.00',
+      '37312 20.00 BULTO BOLSA NEGRA JUMBO DE 25 KGS. 2,132.08 42,641.60',
+      '37530 20.00 PIEZA ARAÑAS METALICAS REFORZADAS 220.40 4,408.00',
+      '38795 5.00 PIEZA CEPILLO IXTLE 150.80 754.00',
+      '8074 10.00 PIEZA ESCOBAS DE PLASTICO 88.16 881.60',
+      '9773 1.00 PIEZA CLORO DE 20 LITROS 371.20 371.20',
+      '36192 1.00 PORRON FABULOSO DE 20 LITROS 486.04 486.04',
+      '3984 3.00 METRO FRANELA 30.16 90.48',
+      '880 6.00 PIEZA TRAPEADOR GRIS 91.64 458.20 2562 1.00 PIEZA CUBETA PARA LAVAR LOS BAÑOS 365.40 365.40',
+    ].join('\n'),
+  )
+
+  assert.deepEqual(lineasNoReconocidas, [])
+  assert.equal(items.length, 11)
+  assert.ok(items.some((item) => item.descripcion_pdf.includes('TRAPEADOR')))
+  assert.ok(items.some((item) => item.descripcion_pdf.includes('CUBETA')))
+})
+
+// La guarda del partido: una línea con un solo inicio de fila no se
+// toca, aunque la descripción traiga números.
+test('no parte una fila normal aunque la descripción traiga números', () => {
+  const { items } = parseRequisicion(
+    [
+      '35980 1.00 CAJA PAPEL HIGIENICO JUMBO 12/200 MTS 749.36 749.36',
+      '7385 1.00 GALON JABON LIQUIDO PARA MANOS 378.16 378.16',
+    ].join('\n'),
+  )
+
+  assert.equal(items.length, 2)
+  assert.equal(items[0].descripcion_pdf, 'PAPEL HIGIENICO JUMBO 12/200 MTS')
+})

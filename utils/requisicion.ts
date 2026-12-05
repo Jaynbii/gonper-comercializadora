@@ -45,7 +45,7 @@ function esLineaInformativa(linea: string) {
   return coincidencias.length === 1 && palabras.length <= 3
 }
 
-function parseCantidad(valor: string): number {
+export function parseCantidad(valor: string): number {
   const limpio = valor.trim()
 
   // El OCR confunde el punto decimal con dos puntos ("5:00" por "5.00").
@@ -671,6 +671,34 @@ function parsearCartaEntrega(lineas: string[]): ResultadoParseo | null {
   return items.length > 0 ? { items, lineasNoReconocidas } : null
 }
 
+// El OCR a veces junta dos filas en una sola línea (se pierde el salto
+// entre renglones): la segunda fila desaparecía sin dejar rastro porque
+// el regex de fila se quedaba con la primera y el resto se cortaba como
+// si fuera el precio. Si una línea trae dos inicios de fila (código +
+// cantidad + unidad) y la primera parte termina en un precio (el
+// importe de la primera fila), se parte en dos antes del segundo inicio
+// para que ambas se lean. La guarda del precio evita partir
+// descripciones que traen números: sin importe al final, no se parte.
+const INICIO_FILA = new RegExp(
+  `(\\d{3,8})\\s+(\\d+(?:[.,:]\\d{1,3})?)\\s+((?:${UNIDADES})[.,]?\\s+)`,
+  'gi',
+)
+const TERMINA_EN_PRECIO = /\d+[.,]\d{2,3}\s*$/
+
+function partirLineaDoble(linea: string): string[] {
+  const inicios = [...linea.matchAll(INICIO_FILA)]
+  if (inicios.length < 2) return [linea]
+  // matchAll siempre pone index en cada coincidencia.
+  const corte = inicios[1].index as number
+  const primera = linea.slice(0, corte).trim()
+  if (!TERMINA_EN_PRECIO.test(primera)) return [linea]
+  return [primera, ...partirLineaDoble(linea.slice(corte).trim())]
+}
+
+function partirLineasDobles(lineas: string[]): string[] {
+  return lineas.flatMap(partirLineaDoble)
+}
+
 // Convierte el texto crudo de una requisición (texto de PDF u OCR) en artículos: intenta carta de entrega y bloques por columnas antes del parseo línea por línea, y junta las líneas no reconocidas.
 export function parseRequisicion(textoCrudo: string): ResultadoParseo {
   const lineasBase = (textoCrudo || '')
@@ -683,7 +711,8 @@ export function parseRequisicion(textoCrudo: string): ResultadoParseo {
   if (carta) return carta
 
   const bloque = parsearBloquesColumnas(lineasBase)
-  const lineas = unirLineasPartidas(lineasBase.filter((_, indice) => !bloque.consumidas.has(indice)))
+  const resto = lineasBase.filter((_, indice) => !bloque.consumidas.has(indice))
+  const lineas = partirLineasDobles(unirLineasPartidas(resto))
 
   const items: ItemRequisicion[] = [...bloque.items]
   const lineasNoReconocidas: string[] = []
