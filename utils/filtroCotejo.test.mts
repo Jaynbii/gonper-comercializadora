@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 
 import {
   filtrarCotejo,
-  normalizarTexto,
   type FilaCotejo,
 } from './filtroCotejo.ts'
 
@@ -69,19 +68,6 @@ const filas: FilaCotejo[] = [
     estado: 'sin-surtir',
   },
 ]
-
-test('normalizarTexto: ignora mayúsculas y acentos', () => {
-  assert.equal(normalizarTexto('Jabón C/9 KG'), 'jabon c/9 kg')
-  assert.equal(normalizarTexto('  ART0022 '), 'art0022')
-  // Casos que usan los buscadores de Clientes, Proveedores e
-  // Inventario (Fase 1, 2026-12-04): la ñ se vuelve n, la diéresis
-  // se quita, el vacío queda vacío y lo ya normalizado no cambia.
-  assert.equal(normalizarTexto('Niño'), 'nino')
-  assert.equal(normalizarTexto('Álvaro Matus'), 'alvaro matus')
-  assert.equal(normalizarTexto('Güero'), 'guero')
-  assert.equal(normalizarTexto(''), '')
-  assert.equal(normalizarTexto('gonper'), 'gonper')
-})
 
 test('filtrarCotejo: sin búsqueda ni filtro devuelve todo', () => {
   assert.equal(filtrarCotejo(filas, '', 'todos').length, 5)

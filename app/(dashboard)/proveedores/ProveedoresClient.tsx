@@ -31,7 +31,7 @@ import {
   detectarHuecos,
   type HuecoProveedor,
 } from '@/utils/huecosProveedor'
-import { normalizarTexto } from '@/utils/filtroCotejo'
+import { normalizarTexto } from '@/utils/normalizarTexto'
 
 type Producto = { id: string; nombre: string; sku: string }
 

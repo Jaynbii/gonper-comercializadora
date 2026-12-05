@@ -9,9 +9,10 @@
 // Proveedores (producto_proveedores) y en Compras.
 //
 // La búsqueda sin acentos ni mayúsculas usa el `normalizarTexto`
-// compartido de filtroCotejo (el mismo de Clientes, Proveedores y
-// el cotejo): no se duplica aquí (Fase 1 de la limpieza, dic 2026).
-import { normalizarTexto } from './filtroCotejo.ts'
+// compartido de utils/normalizarTexto (el mismo de Clientes,
+// Proveedores y el cotejo): no se duplica aquí (Fase 1 de la
+// limpieza, dic 2026; su módulo propio en la re-revisión).
+import { normalizarTexto } from './normalizarTexto.ts'
 
 export type FiltroStock = 'todos' | 'bajo' | 'sin' | 'disponible'
 

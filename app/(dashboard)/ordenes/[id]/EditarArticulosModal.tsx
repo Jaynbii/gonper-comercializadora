@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Lock, Plus, Search, Trash2 } from 'lucide-react'
 import Modal from '@/components/ui/Modal'
 import { buscarCandidatos, type ProductoCatalogo } from '@/utils/vincularProductos'
-import { normalizarTexto } from '@/utils/filtroCotejo'
+import { normalizarTexto } from '@/utils/normalizarTexto'
 import {
   type FilaEdicion,
   type ItemEditado,

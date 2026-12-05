@@ -18,7 +18,8 @@ import {
   type RequisicionBuscable,
   type TabRequisiciones,
 } from '@/utils/filtroRequisiciones'
-import { normalizarTexto } from '@/utils/filtroCotejo'
+import { normalizarTexto } from '@/utils/normalizarTexto'
+import { nombreCliente } from '@/utils/nombreCliente'
 
 export type Orden = {
   id: string
@@ -29,13 +30,6 @@ export type Orden = {
   factura_firmada_path: string | null
   cliente_id: string
   clientes: { nombre: string } | { nombre: string }[] | null
-}
-
-export const nombreCliente = (clientes: Orden['clientes']) => {
-  if (!clientes) return 'Cliente desconocido'
-  return Array.isArray(clientes)
-    ? clientes[0]?.nombre || 'Cliente desconocido'
-    : clientes.nombre
 }
 
 const fecha = new Intl.DateTimeFormat('es-MX', {

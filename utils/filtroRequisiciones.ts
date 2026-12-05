@@ -2,7 +2,7 @@
 // por folio, cliente o estado, sin acentos y sin importar mayúsculas.
 // Puro (sin Supabase ni React) para probarlo con `node --test`.
 
-import { normalizarTexto } from './filtroCotejo.ts'
+import { normalizarTexto } from './normalizarTexto.ts'
 
 export type RequisicionBuscable = {
   id: string

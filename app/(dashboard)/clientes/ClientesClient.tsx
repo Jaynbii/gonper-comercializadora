@@ -16,7 +16,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import EmptyState from '@/components/ui/EmptyState'
 import Fab from '@/components/ui/Fab'
 import PageHeader from '@/components/ui/PageHeader'
-import { normalizarTexto } from '@/utils/filtroCotejo'
+import { normalizarTexto } from '@/utils/normalizarTexto'
 import { crearCliente, actualizarCliente, eliminarCliente } from './actions'
 
 type Cliente = {

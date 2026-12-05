@@ -5,6 +5,7 @@
 // esto devuelve.
 
 import type { EstadoCotejo } from './cotejoRequisicion.ts'
+import { normalizarTexto } from './normalizarTexto.ts'
 
 // Una fila del cotejo, ya con el estado calculado (ver
 // `estadoCotejoItem` en cotejoRequisicion.ts). La página del detalle
@@ -38,16 +39,6 @@ export const FILTROS_COTEJO: { id: FiltroCotejo; etiqueta: string }[] = [
   { id: 'surtidos', etiqueta: 'Surtidos' },
   { id: 'sin-surtir', etiqueta: 'Sin surtir' },
 ]
-
-// Normaliza para buscar sin importar mayúsculas ni acentos: "jabon"
-// encuentra "Jabón", "ART0022" encuentra "art0022".
-export function normalizarTexto(texto: string): string {
-  return texto
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim()
-}
 
 // Filtra las filas del cotejo por texto (nombre o SKU) y por estado.
 // El filtro "Surtidos" muestra solo los artículos con algo entregado.
