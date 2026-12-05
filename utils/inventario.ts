@@ -7,6 +7,11 @@
 // (decisión de Alex, nov 2026) porque el precio lo manda el
 // proveedor y en Inventario solo se duplicaba. El precio vive en
 // Proveedores (producto_proveedores) y en Compras.
+//
+// La búsqueda sin acentos ni mayúsculas usa el `normalizarTexto`
+// compartido de filtroCotejo (el mismo de Clientes, Proveedores y
+// el cotejo): no se duplica aquí (Fase 1 de la limpieza, dic 2026).
+import { normalizarTexto } from './filtroCotejo.ts'
 
 export type FiltroStock = 'todos' | 'bajo' | 'sin' | 'disponible'
 
@@ -17,12 +22,6 @@ export type ProductoInventario = {
   stock_actual: number | string
   stock_minimo: number | string
 }
-
-const normalizar = (valor: string) =>
-  valor
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
 
 /**
  * Clasificación de stock, MISMA lógica que `estadoStock()` en
@@ -51,15 +50,15 @@ export function filtrarInventario<T extends ProductoInventario>(
     filtroStock?: FiltroStock
   },
 ): T[] {
-  const termino = normalizar((filtros.termino ?? '').trim())
+  const termino = normalizarTexto((filtros.termino ?? '').trim())
   const categoriaId = filtros.categoriaId ?? 'todas'
   const filtroStock = filtros.filtroStock ?? 'todos'
 
   return productos.filter((producto) => {
     if (
       termino &&
-      !normalizar(producto.nombre).includes(termino) &&
-      !normalizar(producto.sku).includes(termino)
+      !normalizarTexto(producto.nombre).includes(termino) &&
+      !normalizarTexto(producto.sku).includes(termino)
     ) {
       return false
     }

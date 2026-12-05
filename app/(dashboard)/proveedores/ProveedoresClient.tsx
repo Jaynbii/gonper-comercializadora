@@ -31,6 +31,7 @@ import {
   detectarHuecos,
   type HuecoProveedor,
 } from '@/utils/huecosProveedor'
+import { normalizarTexto } from '@/utils/filtroCotejo'
 
 type Producto = { id: string; nombre: string; sku: string }
 
@@ -52,12 +53,6 @@ const moneda = new Intl.NumberFormat('es-MX', {
   style: 'currency',
   currency: 'MXN',
 })
-
-const normalizar = (valor: string) =>
-  valor
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
 
 export default function ProveedoresClient({
   proveedoresIniciales,
@@ -106,10 +101,10 @@ export default function ProveedoresClient({
   const [guardandoHueco, setGuardandoHueco] = useState<string | null>(null)
   const [errorHueco, setErrorHueco] = useState<Record<string, string>>({})
 
-  const termino = normalizar(busqueda.trim())
+  const termino = normalizarTexto(busqueda.trim())
 
   const proveedoresFiltrados = listaProveedores.filter((proveedor) =>
-    normalizar(proveedor.nombre).includes(termino),
+    normalizarTexto(proveedor.nombre).includes(termino),
   )
 
   // Huecos: productos del catálogo sin vínculo con precio > 0.
@@ -241,8 +236,8 @@ export default function ProveedoresClient({
 
   const productosFiltradosBusqueda = productosDisponibles.filter(
     (producto) =>
-      normalizar(producto.nombre).includes(normalizar(busquedaProducto)) ||
-      normalizar(producto.sku).includes(normalizar(busquedaProducto)),
+      normalizarTexto(producto.nombre).includes(normalizarTexto(busquedaProducto)) ||
+      normalizarTexto(producto.sku).includes(normalizarTexto(busquedaProducto)),
   )
 
   const handleSelectProducto = (producto: Producto) => {

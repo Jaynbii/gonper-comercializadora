@@ -16,6 +16,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import EmptyState from '@/components/ui/EmptyState'
 import Fab from '@/components/ui/Fab'
 import PageHeader from '@/components/ui/PageHeader'
+import { normalizarTexto } from '@/utils/filtroCotejo'
 import { crearCliente, actualizarCliente, eliminarCliente } from './actions'
 
 type Cliente = {
@@ -25,12 +26,6 @@ type Cliente = {
   telefono: string | null
   direccion: string | null
 }
-
-const normalizar = (valor: string) =>
-  valor
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
 
 export default function ClientesClient({
   clientesIniciales,
@@ -48,12 +43,12 @@ export default function ClientesClient({
   const [isDeleting, setIsDeleting] = useState(false)
   const [errorEliminar, setErrorEliminar] = useState('')
 
-  const termino = normalizar(busqueda.trim())
+  const termino = normalizarTexto(busqueda.trim())
 
   const clientesFiltrados = listaClientes.filter(
     (cliente) =>
-      normalizar(cliente.nombre).includes(termino) ||
-      normalizar(cliente.contacto_nombre || '').includes(termino),
+      normalizarTexto(cliente.nombre).includes(termino) ||
+      normalizarTexto(cliente.contacto_nombre || '').includes(termino),
   )
 
   const abrirCrear = () => {
