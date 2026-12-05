@@ -37,6 +37,21 @@ test('tolera cercas de código y texto alrededor del JSON', () => {
   ])
 })
 
+test('la cantidad con coma decimal ("6,00") se lee como 6 y no descarta la fila', () => {
+  const items = parsearRespuestaGemini(
+    JSON.stringify({
+      items: [
+        { codigo_pdf: '880', cantidad: '6,00', unidad: 'PIEZA', descripcion_pdf: 'TRAPEADOR GRIS' },
+        { codigo_pdf: '9773', cantidad: 1, unidad: 'PIEZA', descripcion_pdf: 'CLORO DE 20 LITROS' },
+      ],
+    }),
+  )
+
+  assert.equal(items.length, 2)
+  assert.equal(items[0]?.cantidad, 6)
+  assert.equal(items[0]?.descripcion_pdf, 'TRAPEADOR GRIS')
+})
+
 test('descarta filas inválidas sin inventar artículos', () => {
   const items = parsearRespuestaGemini(
     JSON.stringify({
@@ -75,6 +90,14 @@ test('el cuerpo de la petición lleva el prompt y la imagen en línea', () => {
     inline_data: { mime_type: 'image/jpeg', data: 'QUJD' },
   })
   assert.equal(cuerpo.generationConfig.responseMimeType, 'application/json')
+})
+
+test('el cuerpo de la petición lleva un PDF en línea con su tipo', () => {
+  const cuerpo = construirCuerpoGemini('application/pdf', 'JVBERi0')
+
+  assert.deepEqual(cuerpo.contents[0].parts[1], {
+    inline_data: { mime_type: 'application/pdf', data: 'JVBERi0' },
+  })
 })
 
 test('la unidad se normaliza a singular aunque el modelo la devuelva en plural', () => {

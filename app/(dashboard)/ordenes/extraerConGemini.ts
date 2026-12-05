@@ -7,18 +7,25 @@ import {
   parsearRespuestaGemini,
 } from '@/utils/geminiExtraccion'
 import { crearLimiteUso } from '@/utils/limiteUso'
+import { URL_OCR_SEGUNDOS } from '@/utils/urlsFirmadas'
 
-// Lectura de la foto de una requisición con Gemini (la que ya usa el
-// generador de títulos de Patología Oscura): el modelo lee la imagen
+// Lectura de un documento de requisición con Gemini (la que ya usa el
+// generador de títulos de Patología Oscura): el modelo lee el archivo
 // y devuelve los artículos en JSON, y aquí se cotejan con el catálogo
 // igual que con el texto del OCR. Vive en su propio archivo, separado
-// del flujo actual: si la IA falla (sin llave, sin red, foto
-// ilegible) devuelve null y el cliente sigue con Tesseract. Los PDF
-// no pasan por aquí: los de texto los lee pdfjs y los escaneados
-// siguen con OCR.
+// del flujo actual: si la IA falla (sin llave, sin red, documento
+// ilegible) devuelve null y el llamador sigue con el flujo normal
+// (PDF: capa de texto y luego OCR; foto: Tesseract). Acepta fotos y
+// PDF: el modelo lee PDF directamente, así que no hace falta convertir
+// el documento a imagen.
 const MODELO_GEMINI = 'gemini-3.5-flash-lite'
-const TAMANO_MAXIMO_IMAGEN = 10 * 1024 * 1024
-const TIPOS_IMAGEN_ACEPTADOS = new Set(['image/jpeg', 'image/png', 'image/webp'])
+const TAMANO_MAXIMO_ARCHIVO = 10 * 1024 * 1024
+const TIPOS_ACEPTADOS = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+])
 
 // Freno suave contra bucles o doble envio de fotos a Gemini
 // (10 por minuto y por usuario). En serverless el contador vive en
@@ -44,7 +51,7 @@ export async function extraerItemsConGemini(pdfPath: string) {
 
   const { data: firmado, error: errorFirma } = await supabase.storage
     .from('pdf-facturas')
-    .createSignedUrl(pdfPath, 300)
+    .createSignedUrl(pdfPath, URL_OCR_SEGUNDOS)
   if (errorFirma || !firmado) return null
 
   const respuestaImagen = await fetch(firmado.signedUrl)
@@ -54,10 +61,10 @@ export async function extraerItemsConGemini(pdfPath: string) {
     .split(';')[0]
     .trim()
     .toLowerCase()
-  if (!TIPOS_IMAGEN_ACEPTADOS.has(mimeType)) return null
+  if (!TIPOS_ACEPTADOS.has(mimeType)) return null
 
   const bytes = await respuestaImagen.arrayBuffer()
-  if (bytes.byteLength === 0 || bytes.byteLength > TAMANO_MAXIMO_IMAGEN) {
+  if (bytes.byteLength === 0 || bytes.byteLength > TAMANO_MAXIMO_ARCHIVO) {
     return null
   }
   const base64 = Buffer.from(bytes).toString('base64')
@@ -79,7 +86,10 @@ export async function extraerItemsConGemini(pdfPath: string) {
         signal: AbortSignal.timeout(30_000),
       },
     )
-  } catch {
+  } catch (error) {
+    // Timeout o red: el llamador sigue con el flujo normal; el fallo
+    // queda registrado en vez de desaparecer.
+    console.warn('Gemini no respondió al leer el documento:', error)
     return null
   }
 
@@ -87,7 +97,7 @@ export async function extraerItemsConGemini(pdfPath: string) {
     console.warn(
       'Gemini respondió',
       respuestaGemini.status,
-      'al leer la foto; se usa Tesseract.',
+      'al leer el documento; se sigue con el flujo normal.',
     )
     return null
   }

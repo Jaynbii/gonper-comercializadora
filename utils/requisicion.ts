@@ -1,4 +1,5 @@
 import { normalizarUnidad, patronUnidades, UNIDADES_COMUNES } from './unidades.ts'
+import { quitarAcentos } from './normalizarTexto.ts'
 
 export type ItemRequisicion = {
   codigo_pdf: string
@@ -36,19 +37,15 @@ const PALABRAS_ENCABEZADO_REGEX = new RegExp(
   'gi',
 )
 
-function sinAcentos(texto: string) {
-  return texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-}
-
 function esLineaInformativa(linea: string) {
-  const palabras = sinAcentos(linea).trim().split(/\s+/).filter(Boolean)
-  const coincidencias = sinAcentos(linea).match(PALABRAS_ENCABEZADO_REGEX) ?? []
+  const palabras = quitarAcentos(linea).trim().split(/\s+/).filter(Boolean)
+  const coincidencias = quitarAcentos(linea).match(PALABRAS_ENCABEZADO_REGEX) ?? []
 
   if (coincidencias.length >= 2) return true
   return coincidencias.length === 1 && palabras.length <= 3
 }
 
-function parseCantidad(valor: string): number {
+export function parseCantidad(valor: string): number {
   const limpio = valor.trim()
 
   // El OCR confunde el punto decimal con dos puntos ("5:00" por "5.00").
@@ -369,7 +366,7 @@ const RE_CANTIDAD_UNIDAD = new RegExp(`(\\d+(?:[.,:]\\d{1,3})?)\\s*((?:${UNIDADE
 
 function parsearBloquesColumnas(lineas: string[]): { items: ItemRequisicion[], consumidas: Set<number> } {
   const sinResultado = { items: [], consumidas: new Set<number>() }
-  const indiceEncabezado = lineas.findIndex((linea) => RE_ENCABEZADO_COLUMNAS.test(sinAcentos(linea)))
+  const indiceEncabezado = lineas.findIndex((linea) => RE_ENCABEZADO_COLUMNAS.test(quitarAcentos(linea)))
   if (indiceEncabezado < 0) return sinResultado
 
   const codigos: string[] = []
@@ -411,8 +408,8 @@ function parsearBloquesColumnas(lineas: string[]): { items: ItemRequisicion[], c
 
   while (indice < lineas.length && descripciones.length < codigos.length) {
     const linea = lineas[indice].trim()
-    if (RE_ENCABEZADO_COLUMNAS.test(sinAcentos(linea))) break
-    if (RE_FIN_BLOQUE.test(sinAcentos(linea))) break
+    if (RE_ENCABEZADO_COLUMNAS.test(quitarAcentos(linea))) break
+    if (RE_FIN_BLOQUE.test(quitarAcentos(linea))) break
 
     const descripcion = limpiarDescripcion(linea)
     if (descripcion.length >= 3) {
@@ -639,9 +636,9 @@ function parsearLineaVineta(linea: string): ItemRequisicion | null {
 
 function esCartaEntrega(lineas: string[]): boolean {
   const texto = lineas.join('\n')
-  const tieneFrase = /se\s+hace\s+entrega/i.test(sinAcentos(texto))
+  const tieneFrase = /se\s+hace\s+entrega/i.test(quitarAcentos(texto))
   const tieneEncabezadoTabla = lineas.some((linea) =>
-    RE_ENCABEZADO_COLUMNAS.test(sinAcentos(linea)),
+    RE_ENCABEZADO_COLUMNAS.test(quitarAcentos(linea)),
   )
   if (tieneEncabezadoTabla) return false
   const vinetasConMarca = lineas.filter((linea) =>
@@ -674,6 +671,34 @@ function parsearCartaEntrega(lineas: string[]): ResultadoParseo | null {
   return items.length > 0 ? { items, lineasNoReconocidas } : null
 }
 
+// El OCR a veces junta dos filas en una sola línea (se pierde el salto
+// entre renglones): la segunda fila desaparecía sin dejar rastro porque
+// el regex de fila se quedaba con la primera y el resto se cortaba como
+// si fuera el precio. Si una línea trae dos inicios de fila (código +
+// cantidad + unidad) y la primera parte termina en un precio (el
+// importe de la primera fila), se parte en dos antes del segundo inicio
+// para que ambas se lean. La guarda del precio evita partir
+// descripciones que traen números: sin importe al final, no se parte.
+const INICIO_FILA = new RegExp(
+  `(\\d{3,8})\\s+(\\d+(?:[.,:]\\d{1,3})?)\\s+((?:${UNIDADES})[.,]?\\s+)`,
+  'gi',
+)
+const TERMINA_EN_PRECIO = /\d+[.,]\d{2,3}\s*$/
+
+function partirLineaDoble(linea: string): string[] {
+  const inicios = [...linea.matchAll(INICIO_FILA)]
+  if (inicios.length < 2) return [linea]
+  // matchAll siempre pone index en cada coincidencia.
+  const corte = inicios[1].index as number
+  const primera = linea.slice(0, corte).trim()
+  if (!TERMINA_EN_PRECIO.test(primera)) return [linea]
+  return [primera, ...partirLineaDoble(linea.slice(corte).trim())]
+}
+
+function partirLineasDobles(lineas: string[]): string[] {
+  return lineas.flatMap(partirLineaDoble)
+}
+
 // Convierte el texto crudo de una requisición (texto de PDF u OCR) en artículos: intenta carta de entrega y bloques por columnas antes del parseo línea por línea, y junta las líneas no reconocidas.
 export function parseRequisicion(textoCrudo: string): ResultadoParseo {
   const lineasBase = (textoCrudo || '')
@@ -686,7 +711,8 @@ export function parseRequisicion(textoCrudo: string): ResultadoParseo {
   if (carta) return carta
 
   const bloque = parsearBloquesColumnas(lineasBase)
-  const lineas = unirLineasPartidas(lineasBase.filter((_, indice) => !bloque.consumidas.has(indice)))
+  const resto = lineasBase.filter((_, indice) => !bloque.consumidas.has(indice))
+  const lineas = partirLineasDobles(unirLineasPartidas(resto))
 
   const items: ItemRequisicion[] = [...bloque.items]
   const lineasNoReconocidas: string[] = []
