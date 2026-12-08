@@ -1399,7 +1399,15 @@ export default function ComprasClient({
       )}
 
       {tab === 'sugerencias' && (
-        <div key="sugerencias" ref={porRequisicionRef} className="mt-4 scroll-mt-4">
+        // Espacio para el botón flotante global (+) en móvil: el FAB
+        // mide 56 px y su borde superior queda a 138 px del borde
+        // inferior (66 px de la barra + 1 rem), pero el <main> del
+        // layout solo da pb-28 (112 px), así que sin esto los últimos
+        // 26 px de la lista — el «Cantidad a pedir» de la última
+        // tarjeta — quedan debajo del botón (Alex, 2026-12-08). Con
+        // pb-12 el contenido llega a 160 px y sube por encima del
+        // botón con 22 px de aire; en escritorio no cambia nada.
+        <div key="sugerencias" ref={porRequisicionRef} className="mt-4 scroll-mt-4 pb-12 md:pb-0">
           {/* Fase 1 — General: faltante consolidado de todas las requisiciones.
               Por requisición: una card por requisición activa para elegir cuáles
               surtir hoy (las seleccionadas). */}
