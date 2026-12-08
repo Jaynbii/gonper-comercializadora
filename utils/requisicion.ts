@@ -645,7 +645,7 @@ const LINEA_VINETA_CON_MARCA = new RegExp(
   'u',
 )
 
-function parseCantidadVineta(valor: string): number {
+export function parseCantidadVineta(valor: string): number {
   const limpio = valor.trim()
   if (FRACCIONES_VINETA[limpio] !== undefined) return FRACCIONES_VINETA[limpio]
   const fraccion = limpio.match(/^(-?\d+)\s*\/\s*(\d+)$/)
@@ -853,7 +853,7 @@ function esCartaEntrega(lineas: string[]): boolean {
   return tieneFrase && lineasItem.length >= 2
 }
 
-function parsearCartaEntrega(lineas: string[]): ResultadoParseo | null {
+export function parsearCartaEntrega(lineas: string[]): ResultadoParseo | null {
   // El OCR deforma las viñetas: se detecta y se lee sobre las líneas
   // canonizadas, pero las no reconocidas se reportan con su texto
   // original para que la revisión muestre lo que de verdad se leyó.
@@ -863,13 +863,22 @@ function parsearCartaEntrega(lineas: string[]): ResultadoParseo | null {
   const items: ItemRequisicion[] = []
   const lineasNoReconocidas: string[] = []
 
-  for (const [indice, lineaOriginal] of lineas.entries()) {
-    const item = parsearLineaVineta(lineasCarta[indice] ?? '')
-    if (item) {
-      items.push(item)
-      continue
+  for (const lineaOriginal of lineas) {
+    // El OCR junta dos viñetas en una línea: se parte ANTES de
+    // canonizar, para que la segunda viñeta también se vuelva "•" y
+    // se lea como artículo propio en vez de tragarse en la descripción.
+    const piezas = partirLineaDobleCarta(lineaOriginal).map(normalizarLineaCarta)
+    for (const pieza of piezas) {
+      const item = parsearLineaVineta(pieza)
+      if (item) {
+        items.push(item)
+        continue
+      }
+      // Sin partir, se reporta la línea original (lo que de verdad se
+      // leyó); partida, la pieza que falló, para no esconderla.
+      const reporte = piezas.length === 1 ? lineaOriginal : pieza
+      if (esLineaUtilParaRevision(reporte)) lineasNoReconocidas.push(reporte)
     }
-    if (esLineaUtilParaRevision(lineaOriginal)) lineasNoReconocidas.push(lineaOriginal)
   }
 
   return items.length > 0 ? { items, lineasNoReconocidas } : null
@@ -901,6 +910,32 @@ function partirLineaDoble(linea: string): string[] {
 
 function partirLineasDobles(lineas: string[]): string[] {
   return lineas.flatMap(partirLineaDoble)
+}
+
+// Una viñeta de carta pegada a mitad de línea (el OCR junta dos
+// renglones en uno): "• 6 escobas... • 6 cepillos...". La segunda
+// viñeta se tragaba dentro de la descripción de la primera sin dejar
+// rastro, porque la ruta carta retornaba antes de partir líneas
+// dobles y partirLineaDoble solo entiende filas de tabla (código +
+// precio). Aquí el inicio es viñeta + cantidad + palabra: la "e"
+// suelta también vale como viñeta, porque el OCR la lee así ("e 6
+// cepillos..."). La guarda de cantidad + palabra evita partir
+// descripciones que traen un número suelto sin ser un inicio.
+const INICIO_VINETA_CARTA = new RegExp(
+  `(?:^|\\s)([•\\-\\*·▪◦–—]|e)\\s*(${CANTIDAD_VINETA})\\s+\\S`,
+  'gu',
+)
+
+export function partirLineaDobleCarta(linea: string): string[] {
+  const inicios = [...linea.matchAll(INICIO_VINETA_CARTA)]
+  if (inicios.length < 2) return [linea]
+  // El match puede empezar con el espacio previo a la viñeta: el corte
+  // es ahí y el trim deja cada pieza limpia.
+  const corte = inicios[1].index as number
+  return [
+    linea.slice(0, corte).trim(),
+    ...partirLineaDobleCarta(linea.slice(corte).trim()),
+  ]
 }
 
 // Convierte el texto crudo de una requisición (texto de PDF u OCR) en artículos: intenta carta de entrega y bloques por columnas antes del parseo línea por línea, y junta las líneas no reconocidas.

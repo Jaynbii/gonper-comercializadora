@@ -32,6 +32,9 @@ import {
   armarItemsBloque,
   parsearLineaTabla,
   parsearLineaSat,
+  parseCantidadVineta,
+  partirLineaDobleCarta,
+  parsearCartaEntrega,
 } from './requisicion.ts'
 import { normalizarUnidad } from './unidades.ts'
 
@@ -866,10 +869,128 @@ test('parte una línea del OCR que trae dos filas juntas', () => {
   assert.ok(items.some((item) => item.descripcion_pdf.includes('CUBETA')))
 })
 
+// La carta del Mercado Hidalgo (8 dic 2026): el OCR junta dos viñetas
+// en una sola línea y la segunda se tragaba dentro de la descripción
+// de la primera sin dejar rastro, porque la ruta carta retornaba antes
+// de partir líneas dobles. Con el arreglo, la carta de 6 líneas lee
+// los 6 artículos aunque dos vengan pegados.
+test('lee la carta aunque el OCR fusione dos viñetas en una línea', () => {
+  const { items } = parseRequisicion(
+    [
+      'Se hace entrega del siguiente material (mes de diciembre):',
+      '• ½ bulto de bolsas negras jumbo',
+      '• 6 escobas de espiga reforzadas • 6 cepillos de mango largo',
+      '• 6 jaladores para agua',
+      '• 3 bolsas de jabón de 9 kilos en polvo',
+      '• 6 recogedores de lámina reforzados',
+    ].join('\n'),
+  )
+
+  assert.deepEqual(
+    items.map((item) => `${item.cantidad}|${item.unidad}|${item.descripcion_pdf}`),
+    [
+      '0.5|BULTO|BOLSAS NEGRAS JUMBO',
+      '6|PIEZA|ESCOBAS DE ESPIGA REFORZADAS',
+      '6|PIEZA|CEPILLOS DE MANGO LARGO',
+      '6|PIEZA|JALADORES PARA AGUA',
+      '3|BOLSA|JABÓN DE 9 KILOS EN POLVO',
+      '6|PIEZA|RECOGEDORES DE LÁMINA REFORZADOS',
+    ],
+  )
+})
+
+test('partirLineaDobleCarta parte una línea con dos viñetas fusionadas', () => {
+  assert.deepEqual(
+    partirLineaDobleCarta('• 6 escobas de espiga reforzadas • 6 cepillos de mango largo'),
+    ['• 6 escobas de espiga reforzadas', '• 6 cepillos de mango largo'],
+  )
+  assert.deepEqual(partirLineaDobleCarta('• 6 escobas de espiga reforzadas'), [
+    '• 6 escobas de espiga reforzadas',
+  ])
+  assert.deepEqual(
+    partirLineaDobleCarta('• 6 escobas de espiga reforzadas e 6 cepillos de mango largo'),
+    ['• 6 escobas de espiga reforzadas', 'e 6 cepillos de mango largo'],
+  )
+})
+
+test('parseCantidadVineta entiende fracciones como carácter único y como "n/d"', () => {
+  assert.equal(parseCantidadVineta('½'), 0.5)
+  assert.equal(parseCantidadVineta('1/2'), 0.5)
+  assert.equal(parseCantidadVineta('¼'), 0.25)
+  assert.equal(parseCantidadVineta('6,00'), 6)
+})
+
+// La pieza fusionada que no se lee se reporta como no reconocida (la
+// pieza, no la línea entera): si no, la segunda viñeta se pierde sin
+// dejar rastro en el modal.
+test('la pieza fusionada que no se lee se reporta como no reconocida', () => {
+  const { items, lineasNoReconocidas } = parseRequisicion(
+    [
+      'Se hace entrega del siguiente material:',
+      '• 6 escobas de espiga reforzadas • 6 ab',
+      '• 2 porron de cloro',
+    ].join('\n'),
+  )
+
+  assert.equal(items.length, 2)
+  // La frase de entrega también se reporta (comportamiento previo: no
+  // es línea informativa para la revisión y no se lee como artículo).
+  assert.deepEqual(lineasNoReconocidas, [
+    'Se hace entrega del siguiente material:',
+    '• 6 ab',
+  ])
+})
+
+// Sin partir, la línea que no se lee se reporta con su texto original
+// (lo que de verdad se leyó), no con la forma canonizada.
+test('la línea de carta que no se lee se reporta con su texto original', () => {
+  const { items, lineasNoReconocidas } = parseRequisicion(
+    [
+      'Se hace entrega del siguiente material:',
+      '• 2 porron de cloro',
+      '• 5 escobas de espiga reforzadas',
+      '+ b cepillos de mango largo',
+    ].join('\n'),
+  )
+
+  assert.equal(items.length, 2)
+  assert.deepEqual(lineasNoReconocidas, [
+    'Se hace entrega del siguiente material:',
+    '+ b cepillos de mango largo',
+  ])
+})
+
+// La guarda del final: una carta detectada sin artículos legibles
+// devuelve null (y el parseo sigue a la tabla), no una lista vacía.
+test('una carta sin artículos legibles devuelve null', () => {
+  assert.equal(
+    parsearCartaEntrega([
+      'Se hace entrega del siguiente material:',
+      '• 6 ab',
+      '• 2 cd',
+    ]),
+    null,
+  )
+})
+
+test('una carta con un solo artículo legible devuelve ese artículo', () => {
+  const resultado = parsearCartaEntrega([
+    'Se hace entrega del siguiente material:',
+    '• 2 porron de cloro',
+    '• 6 ab',
+  ])
+
+  assert.equal(resultado?.items.length, 1)
+  assert.equal(resultado?.items[0]?.descripcion_pdf, 'CLORO')
+  assert.deepEqual(resultado?.lineasNoReconocidas, [
+    'Se hace entrega del siguiente material:',
+    '• 6 ab',
+  ])
+})
+
 // La guarda del partido: una línea con un solo inicio de fila no se
 // toca, aunque la descripción traiga números.
-test('no parte una fila normal aunque la descripción traiga números', () => {
-  const { items } = parseRequisicion(
+test('no parte una fila normal aunque la descripción traiga números', () => {  const { items } = parseRequisicion(
     [
       '35980 1.00 CAJA PAPEL HIGIENICO JUMBO 12/200 MTS 749.36 749.36',
       '7385 1.00 GALON JABON LIQUIDO PARA MANOS 378.16 378.16',

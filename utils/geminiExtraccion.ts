@@ -1,5 +1,5 @@
 import type { ItemRequisicion } from './requisicion.ts'
-import { parseCantidad } from './requisicion.ts'
+import { parseCantidadVineta } from './requisicion.ts'
 import { normalizarUnidad, UNIDADES_COMUNES } from './unidades.ts'
 
 // Lectura de requisiciones con Gemini (gemini-3.5-flash-lite).
@@ -77,11 +77,12 @@ export function parsearRespuestaGemini(texto: string): ItemRequisicion[] {
     if (!descripcion) continue
 
     // La cantidad puede venir como número o como texto ("6,00" si el
-    // modelo la devuelve con coma decimal): parseCantidad entiende
-    // la coma en ambos casos, Number no (da NaN y la fila se
-    // descartaba en silencio). Sin ?? : String(null) es 'null' y
-    // parseCantidad lo descarta igual que un texto no numérico.
-    const cantidad = parseCantidad(String(fila.cantidad))
+    // modelo la devuelve con coma decimal, o "½" / "1/2" si devuelve
+    // la fracción tal como está escrita): parseCantidadVineta entiende
+    // la coma en ambos casos y las fracciones, Number no (da NaN y la
+    // fila se descartaba en silencio). Sin ?? : String(null) es 'null'
+    // y parseCantidadVineta lo descarta igual que un texto no numérico.
+    const cantidad = parseCantidadVineta(String(fila.cantidad))
     if (!Number.isFinite(cantidad) || cantidad <= 0) continue
 
     items.push({
