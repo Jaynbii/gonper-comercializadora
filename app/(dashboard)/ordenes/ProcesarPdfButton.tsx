@@ -1112,6 +1112,19 @@ export default function ProcesarPdfButton({
                 </>
               )}
             </p>
+            {/* El botón para agregar filas vive en el pie del modal
+                (siempre visible): antes estaba en el cuerpo, al final
+                del contenido, y con listas largas había que subir y
+                bajar para agregar una (Alex, 2026-12-08). */}
+            <button
+              type="button"
+              onClick={() => agregarFila()}
+              disabled={isSaving}
+              className="btn btn-quiet h-9 w-full px-3 text-[12px] sm:w-auto"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              Agregar fila
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1229,15 +1242,6 @@ export default function ProcesarPdfButton({
               </span>
               Seleccionar todo
             </label>
-
-            <button
-              type="button"
-              onClick={() => agregarFila()}
-              className="btn btn-quiet h-9 px-3 text-[12px]"
-            >
-              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-              Agregar fila
-            </button>
           </div>
 
           {errorRevision && (
