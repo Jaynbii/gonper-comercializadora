@@ -546,5 +546,9 @@ export async function editarItemsOrden(
   revalidatePath('/ordenes')
   revalidatePath(`/ordenes/${ordenId}`)
   revalidatePath('/compras')
+  // El dashboard muestra la proyección de demanda, que depende de
+  // estos artículos: sin revalidar '/', el inicio (y su PDF) siguen
+  // con los números viejos tras editar (Alex, 2026-12-09).
+  revalidatePath('/')
   return { success: true }
 }

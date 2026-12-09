@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { armarFilasFaltantesPdf, armarFilasProyeccionDemanda } from './faltantesPdf.ts'
+import {
+  armarFilasFaltantesPdf,
+  armarFilasProyeccionDemanda,
+  calcularTotalesProyeccion,
+  normalizarNombreArchivoPdf,
+} from './faltantesPdf.ts'
 
 const proveedores = [
   {
@@ -86,9 +91,9 @@ test('armarFilasFaltantesPdf: precio 0 en la selección es sin precio', () => {
 
 test('armarFilasProyeccionDemanda: solo los productos con faltante', () => {
   const filas = armarFilasProyeccionDemanda([
-    { nombre: 'Papel', sku: 'ART0001', requerido: 10, stock: 6, faltante: 4 },
-    { nombre: 'Cloro', sku: 'ART0002', requerido: 2, stock: 2, faltante: 0 },
-    { nombre: 'Escoba', sku: 'ART0003', requerido: 1, stock: 0, faltante: 1 },
+    { nombre: 'Papel', sku: 'ART0001', unidad: 'PIEZA', requerido: 10, stock: 6, faltante: 4 },
+    { nombre: 'Cloro', sku: 'ART0002', unidad: 'PORRON', requerido: 2, stock: 2, faltante: 0 },
+    { nombre: 'Escoba', sku: 'ART0003', unidad: 'PIEZA', requerido: 1, stock: 0, faltante: 1 },
   ])
   assert.deepEqual(
     filas.map((f) => f.sku),
@@ -99,8 +104,56 @@ test('armarFilasProyeccionDemanda: solo los productos con faltante', () => {
 test('armarFilasProyeccionDemanda: sin faltantes devuelve lista vacía', () => {
   assert.deepEqual(
     armarFilasProyeccionDemanda([
-      { nombre: 'Cloro', sku: 'ART0002', requerido: 2, stock: 2, faltante: 0 },
+      { nombre: 'Cloro', sku: 'ART0002', unidad: 'PORRON', requerido: 2, stock: 2, faltante: 0 },
     ]),
     [],
   )
+})
+
+test('normalizarNombreArchivoPdf: vacío usa el nombre por defecto', () => {
+  assert.equal(
+    normalizarNombreArchivoPdf('', 'proyeccion-demanda-gonper-2026-12-09.pdf'),
+    'proyeccion-demanda-gonper-2026-12-09.pdf',
+  )
+  assert.equal(
+    normalizarNombreArchivoPdf('   ', 'faltantes-gonper-2026-12-09.pdf'),
+    'faltantes-gonper-2026-12-09.pdf',
+  )
+})
+
+test('normalizarNombreArchivoPdf: el nombre del usuario se conserva y se agrega .pdf', () => {
+  assert.equal(
+    normalizarNombreArchivoPdf('pedido regidores diciembre', 'x.pdf'),
+    'pedido regidores diciembre.pdf',
+  )
+})
+
+test('normalizarNombreArchivoPdf: nombre que ya termina en .pdf no se duplica', () => {
+  assert.equal(
+    normalizarNombreArchivoPdf('mi pedido.PDF', 'x.pdf'),
+    'mi pedido.pdf',
+  )
+})
+
+test('normalizarNombreArchivoPdf: quita caracteres ilegales de ruta', () => {
+  assert.equal(
+    normalizarNombreArchivoPdf('pedido/regidores:2026', 'x.pdf'),
+    'pedido-regidores-2026.pdf',
+  )
+  // Solo caracteres ilegales: no queda nombre, usa el por defecto.
+  assert.equal(normalizarNombreArchivoPdf('///', 'x.pdf'), 'x.pdf')
+})
+
+test('calcularTotalesProyeccion: suma requerido y faltante', () => {
+  assert.deepEqual(
+    calcularTotalesProyeccion([
+      { nombre: 'Papel', sku: 'ART0001', unidad: 'PIEZA', requerido: 10, stock: 6, faltante: 4 },
+      { nombre: 'Escoba', sku: 'ART0003', unidad: 'PIEZA', requerido: 1, stock: 0, faltante: 1 },
+    ]),
+    { totalRequerido: 11, totalFaltante: 5 },
+  )
+  assert.deepEqual(calcularTotalesProyeccion([]), {
+    totalRequerido: 0,
+    totalFaltante: 0,
+  })
 })

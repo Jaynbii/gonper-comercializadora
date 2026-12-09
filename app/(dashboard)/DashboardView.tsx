@@ -4,6 +4,9 @@ import { ArrowRight, ArrowUpRight, CheckCircle2, Inbox, Plus } from 'lucide-reac
 import EstadoBadge from '@/components/EstadoBadge'
 import FaltantesStat from './FaltantesStat'
 import CompletasStat from './CompletasStat'
+import type { FilaProyeccion } from '@/utils/proyeccionDemanda'
+
+export type { FilaProyeccion }
 
 export type UltimaOrden = {
   id: string
@@ -20,15 +23,6 @@ export type OrdenCompleta = {
   created_at: string
   factura_firmada_en: string | null
   clientes: unknown
-}
-
-export type FilaProyeccion = {
-  id: string
-  nombre: string
-  sku: string
-  requerido: number
-  stock: number
-  faltante: number
 }
 
 type Props = {

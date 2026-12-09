@@ -3,48 +3,97 @@
 import { useState } from 'react'
 import { ArrowUpRight, Download, Loader2 } from 'lucide-react'
 import Modal from '@/components/ui/Modal'
+import { obtenerProyeccionFresca } from './accionesComunes'
 import {
   armarFilasProyeccionDemanda,
   generarPdfProyeccionDemanda,
+  nombreArchivoPdf,
+  normalizarNombreArchivoPdf,
 } from '@/utils/faltantesPdf'
-
-type Fila = {
-  id: string
-  nombre: string
-  sku: string
-  requerido: number
-  stock: number
-  faltante: number
-}
+import type { FilaProyeccion } from '@/utils/proyeccionDemanda'
 
 export default function FaltantesStat({
   data,
   ordenesActivas,
 }: {
-  data: Fila[]
+  data: FilaProyeccion[]
   ordenesActivas: number
 }) {
   const [abierto, setAbierto] = useState(false)
+  // Las filas que muestra el modal: empiezan con los props del
+  // dashboard y se refrescan al abrirse (ver actualizarProyeccion).
+  const [filas, setFilas] = useState<FilaProyeccion[]>(data)
+  const [activas, setActivas] = useState(ordenesActivas)
+  const [actualizando, setActualizando] = useState(false)
   const [exportandoPdf, setExportandoPdf] = useState(false)
   const [errorPdf, setErrorPdf] = useState('')
+  const [nombreArchivo, setNombreArchivo] = useState(() =>
+    nombreArchivoPdf('proyeccion-demanda-gonper', new Date()),
+  )
 
-  const conFaltante = data.filter((producto) => producto.faltante > 0)
+  const conFaltante = filas.filter((producto) => producto.faltante > 0)
+
+  // Datos frescos del servidor: los props del dashboard se congelan
+  // al cargar la página, así que el modal (y el PDF) no pueden usar
+  // solo esos datos. Si una requisición se editó después de cargar
+  // el inicio, sin este refresco el PDF sale con números viejos
+  // aunque la edición sí se guardó (Alex, 2026-12-09). Devuelve
+  // null si no se pudo actualizar, para que quien llama decida.
+  const actualizarProyeccion = async (): Promise<{
+    proyeccion: FilaProyeccion[]
+    ordenesActivas: number
+  } | null> => {
+    try {
+      const fresca = await obtenerProyeccionFresca()
+      setFilas(fresca.proyeccion)
+      setActivas(fresca.ordenesActivas)
+      return fresca
+    } catch {
+      return null
+    }
+  }
+
+  const abrirModal = async () => {
+    setAbierto(true)
+    setErrorPdf('')
+    setActualizando(true)
+    const fresca = await actualizarProyeccion()
+    setActualizando(false)
+    if (fresca === null) {
+      // Sin red no hay datos frescos: se muestra lo de la carga
+      // inicial y se avisa, para no hacer pasar lo viejo por actual.
+      setErrorPdf(
+        'No se pudo actualizar la proyección. Se muestran los datos de la última carga.',
+      )
+    }
+  }
 
   // Exportar la proyección a PDF: la misma lista del modal (solo
   // productos con faltante), sin proveedor ni precio porque el
   // dashboard no tiene esos datos. La librería se importa dentro del
-  // clic para no cargarla al abrir el dashboard.
+  // clic para no cargarla al abrir el dashboard. Antes de generar
+  // se vuelve a pedir la proyección fresca: entre abrir el modal y
+  // el clic pudo editarse otra requisición. Si ese refresco falla,
+  // se exporta lo que ya muestra el modal (actualizado al abrirse).
   const exportarProyeccionPdf = async () => {
-    if (exportandoPdf || conFaltante.length === 0) return
+    if (exportandoPdf || actualizando || conFaltante.length === 0) return
     setErrorPdf('')
     setExportandoPdf(true)
     try {
+      const fresca = await actualizarProyeccion()
       await generarPdfProyeccionDemanda({
-        filas: armarFilasProyeccionDemanda(conFaltante),
-        ordenesActivas,
+        filas: armarFilasProyeccionDemanda(fresca?.proyeccion ?? filas),
+        ordenesActivas: fresca?.ordenesActivas ?? activas,
         fecha: new Date(),
+        nombreArchivo: normalizarNombreArchivoPdf(
+          nombreArchivo,
+          nombreArchivoPdf('proyeccion-demanda-gonper', new Date()),
+        ),
       })
     } catch {
+      // El fallo es local (generar el PDF) y se muestra al usuario;
+      // no se relanza para no romper la vista ni se registra, porque
+      // no hay nada del servidor que diagnosticar.
       setErrorPdf('No se pudo generar el PDF. Vuelve a intentarlo.')
     } finally {
       setExportandoPdf(false)
@@ -55,7 +104,7 @@ export default function FaltantesStat({
     <>
       <button
         type="button"
-        onClick={() => setAbierto(true)}
+        onClick={abrirModal}
         className="group w-full bg-gonper-surface px-4 py-4 text-left transition-colors duration-[120ms] hover:bg-gonper-hover sm:px-5 lg:px-6 lg:py-5"
       >
         <div className="flex items-start justify-between gap-2">
@@ -84,8 +133,8 @@ export default function FaltantesStat({
         title="Proyección de demanda"
         description={`${conFaltante.length} ${
           conFaltante.length === 1 ? 'producto' : 'productos'
-        } · ${ordenesActivas} ${
-          ordenesActivas === 1 ? 'requisición activa' : 'requisiciones activas'
+        } · ${activas} ${
+          activas === 1 ? 'requisición activa' : 'requisiciones activas'
         }`}
         footer={
           <>
@@ -95,11 +144,28 @@ export default function FaltantesStat({
               </p>
             )}
             {conFaltante.length > 0 && (
+              <div className="flex w-full flex-col gap-1.5">
+                <label
+                  htmlFor="nombre-pdf-proyeccion"
+                  className="field-label"
+                >
+                  Nombre del archivo
+                </label>
+                <input
+                  id="nombre-pdf-proyeccion"
+                  type="text"
+                  className="field"
+                  value={nombreArchivo}
+                  onChange={(event) => setNombreArchivo(event.target.value)}
+                />
+              </div>
+            )}
+            {conFaltante.length > 0 && (
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={exportarProyeccionPdf}
-                disabled={exportandoPdf}
+                disabled={exportandoPdf || actualizando}
               >
                 {exportandoPdf ? (
                   <Loader2
@@ -123,7 +189,7 @@ export default function FaltantesStat({
           </>
         }
       >
-        {data.length === 0 ? (
+        {filas.length === 0 ? (
           <div className="px-5 py-12 text-center">
             <p className="text-[13.5px] font-medium">Sin demanda pendiente</p>
             <p className="mt-1 text-[12.5px] text-gonper-muted">
@@ -132,6 +198,11 @@ export default function FaltantesStat({
           </div>
         ) : (
           <>
+            {actualizando && (
+              <p className="border-b border-gonper-border px-5 py-2 text-[12px] text-gonper-muted">
+                Actualizando proyección…
+              </p>
+            )}
             <div className="sticky top-0 z-10 hidden grid-cols-[minmax(0,1fr)_5rem_5rem_5.5rem] gap-2 border-b border-gonper-border bg-gonper-surface px-5 py-2.5 text-[10.5px] font-medium uppercase tracking-[0.1em] text-gonper-muted sm:grid">
               <span>Producto</span>
               <span className="text-center">Requerido</span>
@@ -140,7 +211,7 @@ export default function FaltantesStat({
             </div>
 
             <div className="divide-y divide-gonper-border">
-              {data.map((producto) => (
+              {filas.map((producto) => (
                 <div
                   key={producto.id}
                   className="grid grid-cols-1 gap-2 px-5 py-3 transition-colors duration-[120ms] hover:bg-gonper-hover sm:grid-cols-[minmax(0,1fr)_5rem_5rem_5.5rem] sm:items-center sm:gap-2 sm:py-2.5"

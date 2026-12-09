@@ -42,6 +42,8 @@ import {
 import {
   armarFilasFaltantesPdf,
   generarPdfFaltantes,
+  nombreArchivoPdf,
+  normalizarNombreArchivoPdf,
 } from '@/utils/faltantesPdf'
 import { fijarAnchoBoton } from '@/utils/botonCarga'
 
@@ -713,6 +715,12 @@ export default function ComprasClient({
   }
 
   const [exportandoPdf, setExportandoPdf] = useState(false)
+  // Nombre del archivo del PDF de faltantes (Alex, 2026-12-09): el
+  // usuario puede cambiarlo antes de descargar; por defecto sale el
+  // nombre actual.
+  const [nombreArchivoFaltantes, setNombreArchivoFaltantes] = useState(() =>
+    nombreArchivoPdf('faltantes-gonper', new Date()),
+  )
 
   // Exportar los faltantes a PDF: el mismo faltante consolidado que
   // se ve en la vista General (respetando la selección de
@@ -744,8 +752,15 @@ export default function ComprasClient({
         sinPrecio,
         alcance,
         fecha: new Date(),
+        nombreArchivo: normalizarNombreArchivoPdf(
+          nombreArchivoFaltantes,
+          nombreArchivoPdf('faltantes-gonper', new Date()),
+        ),
       })
     } catch {
+      // El fallo es local (generar el PDF) y se muestra al usuario;
+      // no se relanza para no romper la vista ni se registra, porque
+      // no hay nada del servidor que diagnosticar.
       setErrorMsg('No se pudo generar el PDF. Vuelve a intentarlo.')
     } finally {
       setExportandoPdf(false)
@@ -1415,7 +1430,7 @@ export default function ComprasClient({
               pegado al segmento verde del selector se leía como un
               solo bloque. Por eso el botón es discreto (btn-quiet)
               y cada uno ocupa su propio renglón. */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
             <div className="flex w-full rounded-[6px] border border-gonper-border bg-gonper-surface p-1 sm:inline-flex sm:w-auto">
             <button
               type="button"
@@ -1470,8 +1485,28 @@ export default function ComprasClient({
             )}
           </div>
 
+          {/* Nombre del archivo del PDF (Alex, 2026-12-09): se puede
+              cambiar antes de descargar; por defecto sale el nombre
+              actual. Va debajo del botón para no moverlo de lugar. */}
+          {faltantesAMostrar.length > 0 && (
+            <div className="mb-4 flex flex-col gap-1.5 sm:max-w-md">
+              <label htmlFor="nombre-pdf-faltantes" className="field-label">
+                Nombre del archivo PDF
+              </label>
+              <input
+                id="nombre-pdf-faltantes"
+                type="text"
+                className="field"
+                value={nombreArchivoFaltantes}
+                onChange={(event) =>
+                  setNombreArchivoFaltantes(event.target.value)
+                }
+              />
+            </div>
+          )}
+
           {ordenesSeleccionadas.length > 0 && (
-            <div className="mt-3 flex flex-col gap-2 rounded-[6px] border border-gonper-warning-border bg-gonper-warning-bg px-3.5 py-3 text-[12.5px] text-gonper-warning sm:flex-row sm:items-center sm:justify-between">
+            <div className="mt-3 mb-4 flex flex-col gap-2 rounded-[6px] border border-gonper-warning-border bg-gonper-warning-bg px-3.5 py-3 text-[12.5px] text-gonper-warning sm:flex-row sm:items-center sm:justify-between">
               <p>
                 Faltante calculado solo para{' '}
                 <span className="font-semibold">

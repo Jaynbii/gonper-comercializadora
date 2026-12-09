@@ -152,6 +152,23 @@ function nombreArchivoPdf(base: string, fecha: Date): string {
   return `${base}-${y}-${m}-${d}.pdf`
 }
 
+export { nombreArchivoPdf }
+
+// Nombre de archivo que el usuario escribió para el PDF (Alex,
+// 2026-12-09): se respeta tal cual, solo se quitan los caracteres
+// que no pueden ir en un nombre de archivo y se asegura la
+// extensión .pdf. Si no queda nada usable, se usa el por defecto
+// (el nombre actual, para que sin cambiar nada salga igual que hoy).
+export function normalizarNombreArchivoPdf(
+  nombre: string,
+  porDefecto: string,
+): string {
+  const sinIlegales = nombre.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')
+  const base = sinIlegales.replace(/\.pdf$/i, '').trim()
+  if (base.replace(/[-. ]/g, '') === '') return porDefecto
+  return `${base}.pdf`
+}
+
 // Genera y descarga el PDF. Se importa jsPDF solo aquí (dentro del
 // clic) para no cargarlo al abrir Compras.
 export async function generarPdfFaltantes(args: {
@@ -160,8 +177,10 @@ export async function generarPdfFaltantes(args: {
   sinPrecio: number
   alcance: string
   fecha: Date
+  nombreArchivo?: string
 }): Promise<void> {
-  const { filas, totalEstimado, sinPrecio, alcance, fecha } = args
+  const { filas, totalEstimado, sinPrecio, alcance, fecha, nombreArchivo } =
+    args
   const { jsPDF } = await import('jspdf')
   const { default: autoTable } = await import('jspdf-autotable')
 
@@ -232,12 +251,13 @@ export async function generarPdfFaltantes(args: {
     didDrawPage: (datos) => dibujarPiePagina(doc, datos.pageNumber),
   })
 
-  doc.save(nombreArchivoPdf('faltantes-gonper', fecha))
+  doc.save(nombreArchivo ?? nombreArchivoPdf('faltantes-gonper', fecha))
 }
 
 export type FilaProyeccionPdf = {
   nombre: string
   sku: string
+  unidad: string | null
   requerido: number
   stock: number
   faltante: number
@@ -254,16 +274,34 @@ export function armarFilasProyeccionDemanda(
   return filas.filter((fila) => fila.faltante > 0)
 }
 
+// Totales del PDF de proyección (fila final): cuánto se requiere en
+// total y cuánto falta en total. El stock no se totaliza: sumar el
+// stock de productos distintos no significa nada.
+export function calcularTotalesProyeccion(filas: FilaProyeccionPdf[]): {
+  totalRequerido: number
+  totalFaltante: number
+} {
+  return filas.reduce(
+    (acc, fila) => ({
+      totalRequerido: acc.totalRequerido + fila.requerido,
+      totalFaltante: acc.totalFaltante + fila.faltante,
+    }),
+    { totalRequerido: 0, totalFaltante: 0 },
+  )
+}
+
 // Genera y descarga el PDF de la proyección de demanda. Igual que el
 // de faltantes, jsPDF se importa dentro del clic.
 export async function generarPdfProyeccionDemanda(args: {
   filas: FilaProyeccionPdf[]
   ordenesActivas: number
   fecha: Date
+  nombreArchivo?: string
 }): Promise<void> {
-  const { filas, ordenesActivas, fecha } = args
+  const { filas, ordenesActivas, fecha, nombreArchivo } = args
   const { jsPDF } = await import('jspdf')
   const { default: autoTable } = await import('jspdf-autotable')
+  const { totalRequerido, totalFaltante } = calcularTotalesProyeccion(filas)
 
   const doc = new jsPDF()
   doc.setFontSize(16)
@@ -280,13 +318,26 @@ export async function generarPdfProyeccionDemanda(args: {
 
   autoTable(doc, {
     startY: 33,
-    head: [['Producto', 'Requerido', 'En stock', 'Faltante']],
+    head: [['Producto', 'Unidad', 'Requerido', 'En stock', 'Faltante']],
     body: filas.map((fila) => [
       `${fila.nombre}\n${fila.sku}`,
+      fila.unidad ?? '—',
       numeroPdf.format(fila.requerido),
       numeroPdf.format(fila.stock),
       numeroPdf.format(fila.faltante),
     ]),
+    foot: [
+      [
+        {
+          content: 'Total',
+          colSpan: 2,
+          styles: { halign: 'right', fontStyle: 'bold' },
+        },
+        numeroPdf.format(totalRequerido),
+        '',
+        numeroPdf.format(totalFaltante),
+      ],
+    ],
     styles: { fontSize: 9, cellPadding: 3 },
     headStyles: {
       fillColor: [123, 182, 1],
@@ -294,12 +345,14 @@ export async function generarPdfProyeccionDemanda(args: {
       fontStyle: 'bold',
     },
     columnStyles: {
-      1: { halign: 'right' },
       2: { halign: 'right' },
       3: { halign: 'right' },
+      4: { halign: 'right' },
     },
     didDrawPage: (datos) => dibujarPiePagina(doc, datos.pageNumber),
   })
 
-  doc.save(nombreArchivoPdf('proyeccion-demanda-gonper', fecha))
+  doc.save(
+    nombreArchivo ?? nombreArchivoPdf('proyeccion-demanda-gonper', fecha),
+  )
 }
