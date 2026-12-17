@@ -1,13 +1,7 @@
-import { NextResponse, type NextRequest } from 'next/server'
+import { type NextRequest } from 'next/server'
 import { updateSession } from '@/utils/supabase/middleware'
-import { esRutaPublica } from '@/utils/blindajeAuth'
 
 export async function middleware(request: NextRequest) {
-  // El login (y el callback /auth) cargan sin esperar a Supabase Auth:
-  // si Auth se cae, la pantalla de acceso abre igual (2026-12-17).
-  if (esRutaPublica(request.nextUrl.pathname)) {
-    return NextResponse.next({ request })
-  }
   return await updateSession(request)
 }
 
